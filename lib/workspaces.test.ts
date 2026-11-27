@@ -292,8 +292,9 @@ describe("workspace foundation", () => {
     expect(rootLayoutSource).toContain('var theme = "dark";');
     expect(rootLayoutSource).toContain('window.matchMedia("(prefers-color-scheme: light)").matches');
     expect(themeControlsSource).toContain("return storedTheme() ?? systemTheme();");
-    expect(globalStylesSource).toContain("--accent: #dcdad9;");
-    expect(globalStylesSource).toContain("--accent: #1a1a1a;");
+    // No separate accent shade: it aliases the text color in both themes.
+    expect(globalStylesSource.match(/--accent: var\(--fg\);/g)).toHaveLength(2);
+    expect(globalStylesSource).not.toContain("--accent: #");
   });
 
   it("keeps ticket and request rows whole on mobile by scrolling them horizontally", () => {

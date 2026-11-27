@@ -2,14 +2,15 @@
 
 /* ============================================================================
    TriageDesk design system: operations-console aesthetic.
-   Dark is the default theme; light has full parity. A single `--accent`
-   custom property drives the highlight color system-wide; it is monochrome and
-   derived from the theme (off-white on dark, near-black on light).
+   Dark is the default theme; light has full parity. There is no separate
+   accent color: `--accent` is an alias for the text color `--fg`, so primary
+   buttons, active nav, and highlights use the same white (dark) or near-black
+   (light) as body text.
 
    The reusable component classes live in `@layer components` so Tailwind
    utilities (and the unlayered `.st-*` helpers) always win when a caller
    overrides them. Semantic tokens are bridged below so ported reference
-   classes resolve against the app's existing theme + live accent pipeline.
+   classes resolve against the app's existing theme tokens.
    ========================================================================== */
 
 @theme {
@@ -39,9 +40,8 @@
 }
 
 /* ── Theme tokens ─────────────────────────────────────────────────────────
-   The accent is monochrome and owned by the theme: off-white (#dcdad9) in
-   dark mode, near-black (#1a1a1a) in light mode. The inline theme script
-   only sets `data-theme` before paint. */
+   The accent has no value of its own; it follows `--fg` in each theme. The
+   inline theme script only sets `data-theme` before paint. */
 
 :root {
   /* DARK (default) */
@@ -55,7 +55,7 @@
   --muted: #8f8f8f;
   --faint: #5e5e5e;
 
-  --accent: #dcdad9;
+  --accent: var(--fg);
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --accent-softer: color-mix(in srgb, var(--accent) 6%, transparent);
   --accent-border: color-mix(in srgb, var(--accent) 26%, transparent);
@@ -137,7 +137,7 @@ html[data-theme="light"] {
   --muted: #676767;
   --faint: #8e8e8e;
 
-  --accent: #1a1a1a;
+  --accent: var(--fg);
   --accent-soft: color-mix(in srgb, var(--accent) 6%, white);
   --accent-softer: color-mix(in srgb, var(--accent) 3%, white);
   --accent-border: color-mix(in srgb, var(--accent) 12%, white);
@@ -639,8 +639,8 @@ select {
     border-color: transparent;
   }
   /* Mixing toward the page background (not white) keeps the hover shift visible
-     in both directions now that the accent is off-white on dark / near-black
-     on light. */
+     in both directions now that the accent is the text color: white on dark,
+     near-black on light. */
   .btn--primary:hover {
     background: color-mix(in srgb, var(--accent) 86%, var(--bg));
     border-color: transparent;

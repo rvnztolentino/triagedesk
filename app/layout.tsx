@@ -92,8 +92,8 @@ export const viewport: Viewport = {
 
 // Applies the mode before paint so there is no flash of the wrong theme. A
 // saved choice wins; otherwise the OS preference is used, and dark is the
-// fallback when neither is available. The accent color is derived from the
-// mode in globals.css.
+// fallback when neither is available. The accent is the mode's text color
+// (see globals.css).
 const themeScript = `
 (function () {
   var stored = null;
