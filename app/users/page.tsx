@@ -6,14 +6,10 @@ import { SubmitButton } from "@/components/submit-button";
 import { isDemoUser, requireWorkspaceAdminContext } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { listWorkspaceMembers, canRemoveWorkspaceMember, isWorkspaceAdmin, MAX_WORKSPACE_MEMBERS } from "@/lib/workspaces";
+import { roleHue } from "@/lib/hues";
 
 export const dynamic = "force-dynamic";
 
-const ROLE_HUE: Record<string, string> = {
-  owner: "active",
-  admin: "info",
-  requester: "neutral",
-};
 
 function initials(label: string) {
   return (
@@ -39,7 +35,7 @@ const rolePolicies = [
 function Policy({ role, points }: { role: string; points: string[] }) {
   return (
     <div className="callout">
-      <span className="badge" data-hue={ROLE_HUE[role] ?? "neutral"}>
+      <span className="badge" data-hue={roleHue(role)}>
         {capitalize(role)}
       </span>
       <ul style={{ listStyle: "none", marginTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
@@ -137,8 +133,8 @@ export async function UsersPageView({ workspaceSlug }: { workspaceSlug?: string 
                           </SubmitButton>
                         </form>
                       ) : (
-                        <span className="badge" data-hue={ROLE_HUE[user.role] ?? "neutral"}>
-                          {user.role}
+                        <span className="badge" data-hue={roleHue(user.role)}>
+                          {capitalize(user.role)}
                         </span>
                       )}
                       {canRemove ? (

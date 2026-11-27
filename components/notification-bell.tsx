@@ -154,7 +154,8 @@ export function NotificationBell({
           <span
             aria-hidden
             className="absolute right-2 top-2 h-2 w-2 rounded-full ring-2 ring-(--control-bg)"
-            style={{ background: "var(--danger)" }}
+            // Unread is "new", which is the info hue everywhere (list dot, New badge).
+            style={{ background: "var(--info)" }}
           />
         ) : null}
       </button>
@@ -193,7 +194,7 @@ export function NotificationBell({
                     <span
                       aria-hidden
                       className="notif-dot"
-                      style={{ background: item.read ? "transparent" : "var(--accent)" }}
+                      style={{ background: item.read ? "transparent" : "var(--info)" }}
                     />
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ fontSize: 13, fontWeight: item.read ? 500 : 650, color: "var(--fg)" }}>{item.title}</div>

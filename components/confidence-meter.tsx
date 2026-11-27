@@ -28,7 +28,7 @@ export function ConfidenceMeter({
           <span style={{ width: 7, height: 7, borderRadius: 999, background: color, display: "inline-block" }} />
           Triage confidence
         </span>
-        <span className="mono" style={{ fontSize: 12.5, fontWeight: 600, color }}>{percent}%</span>
+        <span style={{ fontSize: 12.5, fontWeight: 600, color, fontVariantNumeric: "tabular-nums" }}>{percent}%</span>
       </div>
       <div className="bar-track" role="meter" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
         <div className="bar-fill" style={{ width: `${percent}%`, background: color }} />

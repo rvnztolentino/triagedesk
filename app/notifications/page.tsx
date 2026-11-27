@@ -26,13 +26,15 @@ export const dynamic = "force-dynamic";
 const NOTIFICATION_PAGE_LIMIT = 60;
 
 const typeIcon: Record<NotificationType, { icon: typeof Bell; hue: string }> = {
-  request_submitted: { icon: Inbox, hue: "info" },
-  request_approved: { icon: CheckCircle2, hue: "active" },
+  // Same hue meanings as lib/hues.ts: a new request waits on review (amber),
+  // approved is done (green), assigned work is in someone's hands (violet).
+  request_submitted: { icon: Inbox, hue: "warn" },
+  request_approved: { icon: CheckCircle2, hue: "done" },
   request_rejected: { icon: XCircle, hue: "danger" },
-  request_duplicate: { icon: Copy, hue: "warn" },
+  request_duplicate: { icon: Copy, hue: "neutral" },
   ticket_status_changed: { icon: Ticket, hue: "info" },
   ticket_assigned: { icon: UserCheck, hue: "active" },
-  member_joined: { icon: UserPlus, hue: "active" },
+  member_joined: { icon: UserPlus, hue: "done" },
   member_left: { icon: LogOut, hue: "neutral" },
   member_removed: { icon: UserMinus, hue: "danger" },
   member_role_changed: { icon: ShieldCheck, hue: "info" },
@@ -45,13 +47,13 @@ function NotificationRow({ item, workspaceSlug }: { item: NotificationView; work
 
   const inner = (
     <div className={`notif-item${item.read ? "" : " notif-item--unread"}`} style={{ display: "flex", gap: 12, padding: "14px 14px", borderRadius: "var(--radius-control)", alignItems: "flex-start" }}>
-      <span className="badge" data-hue={meta.hue} style={{ width: 30, height: 30, padding: 0, justifyContent: "center", borderRadius: 8, flexShrink: 0 }}>
-        <Icon size={15} />
+      <span className="hue-chip" data-hue={meta.hue} style={{ width: 30, height: 30 }}>
+        <Icon size={15} aria-hidden="true" />
       </span>
       <div style={{ minWidth: 0, flex: 1 }}>
         <div className="cluster wrap" style={{ gap: 8 }}>
           <span style={{ fontWeight: item.read ? 550 : 680, fontSize: 14 }}>{item.title}</span>
-          {!item.read ? <span className="badge" data-hue="accent">New</span> : null}
+          {!item.read ? <span className="badge" data-hue="info">New</span> : null}
         </div>
         {item.body ? <div className="muted" style={{ fontSize: 13, marginTop: 3, lineHeight: 1.45 }}>{item.body}</div> : null}
         <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 5 }}>{relativeTime(item.createdAt)}</div>

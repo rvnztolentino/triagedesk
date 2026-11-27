@@ -7,13 +7,13 @@ import { CopyInviteButton, CopyInviteCode } from "@/components/copy-invite-butto
 import { SubmitButton } from "@/components/submit-button";
 import { isDemoUser, requireUser } from "@/lib/auth";
 import { DEMO_SIGNUP_HREF } from "@/lib/demo-ui";
-import { formatDate } from "@/lib/format";
+import { formatDate, sentenceCase } from "@/lib/format";
+import { roleHue } from "@/lib/hues";
 import { workspaceSlugSchema } from "@/lib/schema";
 import { canManageWorkspaceInvite, countWorkspaceMembers, getWorkspaceBySlug, getWorkspaceMembership, isWorkspaceAdmin, isWorkspaceInviteActive, listWorkspaceInvites, MAX_ACTIVE_WORKSPACE_INVITES, MAX_WORKSPACE_MEMBERS, workspaceInviteLink } from "@/lib/workspaces";
 
 export const dynamic = "force-dynamic";
 
-const ROLE_HUE: Record<string, string> = { owner: "active", admin: "info", requester: "neutral" };
 
 function inviteStatus(invite: { revokedAt?: string; expiresAt?: string; usedAt?: string; isReusable: boolean }) {
   if (invite.revokedAt) return "Revoked";
@@ -162,8 +162,8 @@ export default async function WorkspaceLandingPage({
                                 <span className="badge" data-hue="neutral">
                                   {status}
                                 </span>
-                                <span className="badge" data-hue={ROLE_HUE[invite.role] ?? "neutral"}>
-                                  {invite.role}
+                                <span className="badge" data-hue={roleHue(invite.role)}>
+                                  {sentenceCase(invite.role)}
                                 </span>
                               </div>
                               <div className="faint" style={{ fontSize: 12, marginTop: 4 }}>
@@ -225,8 +225,8 @@ export default async function WorkspaceLandingPage({
               <span className="muted" style={{ fontSize: 13.5 }}>
                 Role in this workspace
               </span>
-              <span className="badge" data-hue={ROLE_HUE[membership.role] ?? "neutral"}>
-                {membership.role}
+              <span className="badge" data-hue={roleHue(membership.role)}>
+                {sentenceCase(membership.role)}
               </span>
             </div>
             {membership.role !== "owner" ? (

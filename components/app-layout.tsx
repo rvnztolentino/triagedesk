@@ -29,6 +29,8 @@ import { ThemeToggle } from "@/components/theme-controls";
 import { NotificationBell } from "@/components/notification-bell";
 import { GlobalSearch } from "@/components/global-search";
 import { DEMO_SIGNUP_HREF } from "@/lib/demo-ui";
+import { sentenceCase } from "@/lib/format";
+import { roleHue } from "@/lib/hues";
 import type { AppUser, NotificationView, UserRole } from "@/lib/schema";
 import { cn } from "@/lib/utils";
 import { isNavPathActive, scopedWorkspaceHref } from "@/lib/workspace-routing";
@@ -50,12 +52,6 @@ const requesterNavItems = [
 ];
 
 const workspaceNavItem = { href: "/onboarding", icon: Building2, label: "Workspace" };
-
-function roleHue(role: string): "active" | "info" | "neutral" {
-  if (role === "owner") return "active";
-  if (role === "admin") return "info";
-  return "neutral";
-}
 
 function initials(user: AppUser | null) {
   if (!user) return "TD";
@@ -536,7 +532,7 @@ export function AppLayout({
                           className="badge"
                           data-hue={isDemoSession ? "accent" : roleHue(activeWorkspace?.role ?? currentUser.role)}
                         >
-                          {isDemoSession ? "Demo" : activeWorkspace?.role ?? currentUser.role}
+                          {isDemoSession ? "Demo" : sentenceCase(activeWorkspace?.role ?? currentUser.role)}
                         </span>
                       </div>
                     </div>

@@ -7,7 +7,7 @@ import { ConfidenceMeter } from "@/components/confidence-meter";
 import { triageConfidenceInput } from "@/lib/confidence";
 import { ReviewDecisionForm } from "@/components/review-decision-form";
 import { getUserProfile, requireWorkspaceAdminContext } from "@/lib/auth";
-import { formatDateTime, relativeTime } from "@/lib/format";
+import { formatDateTime, relativeTime, sentenceCase } from "@/lib/format";
 import { getRequestBundle, listDepartments } from "@/lib/store";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
 import { listTicketAssignees } from "@/lib/workspaces";
@@ -45,13 +45,13 @@ export async function ReviewDetailView({ params, workspaceSlug }: { params: Prom
   const decided = request.status !== "needs-review";
   const requester = request.requesterUserId ? await getUserProfile(request.requesterUserId) : undefined;
   const submittedBy = requester?.displayName || request.contactName || "Anonymous";
-  const statusLabel = request.status.replace("-", " ");
+  const statusLabel = sentenceCase(request.status);
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 py-4">
       <div className="between wrap" style={{ gap: 14, alignItems: "flex-start" }}>
         <div style={{ minWidth: 0 }}>
-          <span className="eyebrow">{request.id}</span>
+          <span className="mono faint" style={{ fontSize: 12 }}>{request.id}</span>
           <h1 className="page-title" style={{ marginTop: 8 }}>{triage.title}</h1>
         </div>
         <span className="badge" data-hue="neutral">{statusLabel}</span>
@@ -139,9 +139,8 @@ export async function ReviewDetailView({ params, workspaceSlug }: { params: Prom
 
             <div className="card">
               <div className="panel-head">
-                <div className="cluster" style={{ gap: 8 }}>
-                  <div className="section-title">Triage output</div>
-                  <span className="badge" data-hue="accent"><Sparkles size={11} /> AI</span>
+                <div className="section-title cluster" style={{ gap: 8 }}>
+                  <Sparkles size={15} className="muted" aria-hidden="true" /> AI triage
                 </div>
               </div>
               <div className="card-pad stack" style={{ gap: 16 }}>

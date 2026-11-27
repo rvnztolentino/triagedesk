@@ -77,7 +77,7 @@ function AuthAside() {
             <span className="badge" data-hue="accent">
               <Sparkles size={12} /> AI suggestion
             </span>
-            <span className="badge" data-hue="neutral">
+            <span className="badge" data-hue="warn">
               High
             </span>
           </div>
@@ -90,11 +90,11 @@ function AuthAside() {
 
           <div className="stack" style={{ gap: 7, marginTop: 16 }}>
             <div className="between">
-              <span className="mono muted" style={{ fontSize: 11.5 }}>Routing confidence</span>
-              <span className="mono" style={{ fontSize: 11.5, color: "var(--accent-text)" }}>91%</span>
+              <span className="muted" style={{ fontSize: 12 }}>Routing confidence</span>
+              <span style={{ fontSize: 12, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: "var(--done)" }}>91%</span>
             </div>
             <div className="bar-track">
-              <div className="bar-fill" style={{ width: "91%", background: "var(--accent)" }} />
+              <div className="bar-fill" style={{ width: "91%", background: "var(--done)" }} />
             </div>
           </div>
 
@@ -103,7 +103,7 @@ function AuthAside() {
             <span className="chip">
               <Building2 size={13} /> Facilities
             </span>
-            <span className="mono muted" style={{ fontSize: 11.5 }}>#REQ-2048</span>
+            <span className="mono faint" style={{ fontSize: 11.5 }}>REQ-2048</span>
           </div>
         </div>
 

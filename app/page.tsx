@@ -8,7 +8,6 @@ import {
   Clock,
   History,
   Inbox,
-  Layers,
   ListChecks,
   ShieldCheck,
   Sparkles,
@@ -101,29 +100,23 @@ function HeroDemoCta({ demoEnabled }: { demoEnabled: boolean }) {
   return <TryDemoButton className="w-full sm:w-auto" buttonClassName="btn--neutral btn--lg btn--block" />;
 }
 
-function SectionHead({ eyebrow, title, sub, center = false }: { eyebrow: string; title: string; sub?: string; center?: boolean }) {
+function SectionHead({ title, sub, center = false }: { title: string; sub?: string; center?: boolean }) {
   return (
     <div data-reveal className={cn("max-w-2xl", center && "mx-auto text-center")}>
-      <span className="eyebrow">{eyebrow}</span>
-      <h2 className="mt-3 text-3xl font-semibold tracking-tight text-fg sm:text-4xl" style={{ letterSpacing: "-0.03em" }}>
+      <h2 className="text-balance text-3xl font-semibold tracking-tight text-fg sm:text-4xl" style={{ letterSpacing: "-0.03em" }}>
         {title}
       </h2>
-      {sub ? <p className="muted mx-auto mt-4 max-w-xl" style={{ fontSize: 15 }}>{sub}</p> : null}
+      {sub ? <p className={cn("muted mt-4 max-w-xl text-pretty", center && "mx-auto")} style={{ fontSize: 15 }}>{sub}</p> : null}
     </div>
   );
 }
 
-function MacWindow({ title, children, className = "" }: { title: string; children: React.ReactNode; className?: string }) {
+// A plain product frame: the screen name in the bar, the real UI below. No
+// window-control dots; they are decoration that says nothing about the product.
+function PreviewWindow({ title, children, className = "" }: { title: string; children: React.ReactNode; className?: string }) {
   return (
-    <div className={cn("overflow-hidden rounded-[var(--radius-card)] border border-border bg-surface", className)} style={{ boxShadow: "var(--shadow-lg)" }}>
-      <div className="flex items-center gap-2 border-b border-border bg-surface-2 px-4 py-2.5">
-        <div className="flex gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />
-          <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
-          <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
-        </div>
-        <span className="ml-3 font-mono text-xs text-muted">{title}</span>
-      </div>
+    <div className={cn("overflow-hidden rounded-[var(--radius-card)] border border-border bg-surface", className)} style={{ boxShadow: "var(--shadow-md)" }}>
+      <div className="border-b border-border px-4 py-2.5 text-xs font-medium text-muted">{title}</div>
       {children}
     </div>
   );
@@ -134,8 +127,8 @@ function HeroTriageFlow() {
   return (
     <div className="space-y-3">
       <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4">
-        <div className="flex items-center gap-2 font-mono text-xs text-muted">
-          <Inbox className="h-3.5 w-3.5" /> REQ-1003 - Nurse Station
+        <div className="flex items-center gap-2 text-xs text-muted">
+          <Inbox className="h-3.5 w-3.5" /> <span className="mono">REQ-1003</span> · Nurse Station
         </div>
         <p className="mt-2 text-sm text-fg">&quot;Aircon in Recovery Room 304 is leaking again. Floor is wet near the outlet.&quot;</p>
       </div>
@@ -149,9 +142,9 @@ function HeroTriageFlow() {
           <Sparkles className="h-3.5 w-3.5" /> AI suggestion
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
-          <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-text">Maintenance</span>
-          <span className="st-warn rounded-md border px-2 py-0.5 text-[11px] font-medium">
-            <AlertTriangle className="mr-1 inline h-3 w-3" />
+          <span className="badge" data-hue="neutral">Maintenance</span>
+          <span className="badge" data-hue="warn">
+            <AlertTriangle className="h-3 w-3" />
             High priority
           </span>
         </div>
@@ -165,13 +158,8 @@ function HeroTriageFlow() {
       </div>
 
       <div className="rounded-[var(--radius-card)] border border-border bg-surface p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 font-mono text-xs text-muted">
-            <Ticket className="h-3.5 w-3.5" /> Review outcome
-          </div>
-          <span className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-text">
-            <CheckCircle2 className="h-3 w-3" /> Admin controlled
-          </span>
+        <div className="flex items-center gap-2 text-xs text-muted">
+          <Ticket className="h-3.5 w-3.5" /> Review outcome
         </div>
         <p className="mt-2 text-sm text-fg">Approve into a new ticket, reject, or mark it a duplicate of TRG-1038.</p>
         <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
@@ -185,15 +173,15 @@ function HeroTriageFlow() {
   );
 }
 
-// A small, realistic mac-window preview for each "How it works" step. Every
-// window shares the same title-bar chrome and a fixed body height so the four
-// stack up perfectly aligned.
+// A small, realistic product preview for each "How it works" step. Every
+// window shares the same title bar and a fixed body height so the four stack
+// up aligned.
 const stepWindows: Record<string, { title: string; body: React.ReactNode }> = {
   "01": {
-    title: "triagedesk / new request",
+    title: "New request",
     body: (
       <>
-        <div className="mb-2 font-mono text-[11px] text-muted">Describe the issue</div>
+        <div className="label mb-2">Describe the issue</div>
         <div className="rounded-[var(--radius-control)] border border-border bg-bg p-3 text-sm text-fg">
           &ldquo;The AC in room 204 is leaking water all over the floor.&rdquo;
         </div>
@@ -205,15 +193,15 @@ const stepWindows: Record<string, { title: string; body: React.ReactNode }> = {
     ),
   },
   "02": {
-    title: "triagedesk / ai triage",
+    title: "AI triage",
     body: (
       <>
         <div className="mb-2 flex items-center gap-2 text-xs text-accent-text">
-          <Sparkles className="h-3.5 w-3.5" /> AI triage · confidence 0.91
+          <Sparkles className="h-3.5 w-3.5" /> Confidence <span className="tabular-nums font-semibold" style={{ color: "var(--done)" }}>91%</span>
         </div>
         <div className="text-sm font-medium text-fg">AC leaking - Room 204</div>
         <div className="mt-2 flex flex-wrap gap-1.5">
-          <span className="badge" data-hue="neutral">High</span>
+          <span className="badge" data-hue="warn">High</span>
           <span className="chip">Facilities</span>
         </div>
         <div className="ai-reason mt-3" style={{ fontSize: 12 }}>
@@ -223,10 +211,10 @@ const stepWindows: Record<string, { title: string; body: React.ReactNode }> = {
     ),
   },
   "03": {
-    title: "triagedesk / review",
+    title: "Review",
     body: (
       <>
-        <div className="mb-2 font-mono text-[11px] text-muted">Admin review</div>
+        <div className="label mb-2">Suggested title</div>
         <div className="rounded-[var(--radius-control)] border border-border bg-bg px-3 py-2 text-sm text-fg">
           AC leaking - Room 204
         </div>
@@ -239,7 +227,7 @@ const stepWindows: Record<string, { title: string; body: React.ReactNode }> = {
     ),
   },
   "04": {
-    title: "triagedesk / ticket",
+    title: "Ticket",
     body: (
       <>
         <div className="mb-2 flex items-center justify-between">
@@ -248,7 +236,7 @@ const stepWindows: Record<string, { title: string; body: React.ReactNode }> = {
         </div>
         <div className="text-sm font-medium text-fg">AC leaking - Room 204</div>
         <div className="mt-3 space-y-1.5 text-xs text-muted">
-          <div className="flex items-center justify-between"><span>Facilities</span><span>High priority</span></div>
+          <div className="flex items-center justify-between"><span>Facilities</span><span className="inline-flex items-center gap-1.5" data-hue="warn"><span className="hue-dot" />High priority</span></div>
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" /> Updated 2m ago</span>
             <span>Note added</span>
@@ -262,9 +250,9 @@ const stepWindows: Record<string, { title: string; body: React.ReactNode }> = {
 function StepWindow({ step }: { step: string }) {
   const win = stepWindows[step];
   return (
-    <MacWindow title={win.title}>
+    <PreviewWindow title={win.title}>
       <div className="p-4" style={{ minHeight: 156 }}>{win.body}</div>
-    </MacWindow>
+    </PreviewWindow>
   );
 }
 
@@ -295,7 +283,7 @@ function SignedOutLandingPage({ demoEnabled }: { demoEnabled: boolean }) {
                   Read the launch post
                   <ArrowRight className="h-3.5 w-3.5" />
                 </a>
-                <h1 className="mt-5 text-4xl font-semibold tracking-tight text-fg sm:text-5xl">
+                <h1 className="mt-5 text-balance text-4xl font-semibold tracking-tight text-fg sm:text-5xl">
                   Turn messy internal requests into <span className="text-accent-text">review-ready tickets</span>
                 </h1>
                 <p className="mt-5 max-w-xl text-base leading-7 text-muted sm:text-lg">
@@ -309,7 +297,7 @@ function SignedOutLandingPage({ demoEnabled }: { demoEnabled: boolean }) {
                 </div>
 
                 <p className="mt-6 flex items-center gap-2 text-sm text-muted">
-                  <BadgeCheck className="h-4 w-4 shrink-0" style={{ color: "var(--accent-text)" }} aria-hidden="true" />
+                  <BadgeCheck className="h-4 w-4 shrink-0" style={{ color: "var(--done)" }} aria-hidden="true" />
                   No ticket is created without admin approval.
                 </p>
               </div>
@@ -323,27 +311,24 @@ function SignedOutLandingPage({ demoEnabled }: { demoEnabled: boolean }) {
           <div className="mx-auto max-w-6xl px-5 py-20">
             <SectionHead
               center
-              eyebrow="How it works"
-              title="From inbox chaos to tracked resolution"
+              title="How a request becomes a ticket"
               sub="Four steps take a plain text message to a tracked, resolved ticket."
             />
 
-            <div className="mt-14 space-y-12">
+            <div className="mt-14 space-y-14">
               {workflowSteps.map(({ icon: Icon, step, title, desc }) => (
                 <div
                   key={step}
                   data-reveal
-                  className="grid grid-cols-1 items-center gap-6 lg:grid-cols-[72px_minmax(0,1fr)_minmax(0,1fr)] lg:gap-10"
+                  className="grid grid-cols-1 items-center gap-6 lg:grid-cols-2 lg:gap-16"
                 >
-                  <div className="mono" style={{ fontSize: 52, fontWeight: 800, lineHeight: 1, color: "var(--faint)" }}>
-                    {step}
-                  </div>
-                  <div className="lg:pr-12">
-                    <span className="metric-icon">
-                      <Icon className="h-[18px] w-[18px]" />
-                    </span>
-                    <h3 className="text-fg" style={{ fontSize: 18, marginTop: 14, fontWeight: 600 }}>{title}</h3>
-                    <p className="muted" style={{ marginTop: 8, fontSize: 14 }}>{desc}</p>
+                  <div className="max-w-md">
+                    <div className="flex items-center gap-2 text-sm font-medium text-muted">
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                      <span className="tabular-nums">Step {Number(step)}</span>
+                    </div>
+                    <h3 className="text-fg" style={{ fontSize: 20, marginTop: 10, fontWeight: 600, letterSpacing: "-0.02em" }}>{title}</h3>
+                    <p className="muted text-pretty" style={{ marginTop: 8, fontSize: 15 }}>{desc}</p>
                   </div>
                   <StepWindow step={step} />
                 </div>
@@ -354,23 +339,22 @@ function SignedOutLandingPage({ demoEnabled }: { demoEnabled: boolean }) {
 
         <section id="highlights" className="border-b border-border">
           <div className="mx-auto max-w-6xl px-5 py-20">
-            <SectionHead eyebrow="Product highlights" title="Everything an operations team needs" />
+            <SectionHead title="What every workspace includes" />
 
-            <div className="cols-3 mt-10">
-              {/* --i staggers across the row, not the whole grid: a card in a later row
-                  reveals on its own scroll, so a running index would only make it lag. */}
+            {/* Grouped by spacing and a hairline, not boxed cards. --i staggers
+                across the row, not the whole grid: an item in a later row
+                reveals on its own scroll, so a running index would only make it lag. */}
+            <div className="mt-12 grid grid-cols-1 gap-x-10 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
               {highlights.map(({ icon: Icon, title, desc }, i) => (
                 <div
                   key={title}
                   data-reveal
                   style={{ "--i": i % 3 } as React.CSSProperties}
-                  className="card card-pad card-hover"
+                  className="border-t border-border pt-5"
                 >
-                  <span className="metric-icon">
-                    <Icon className="h-[18px] w-[18px]" />
-                  </span>
+                  <Icon className="h-[18px] w-[18px] text-muted" aria-hidden="true" />
                   <h3 className="text-fg" style={{ fontSize: 15.5, marginTop: 14, fontWeight: 600 }}>{title}</h3>
-                  <p className="muted" style={{ marginTop: 7, fontSize: 13.5 }}>{desc}</p>
+                  <p className="muted text-pretty" style={{ marginTop: 6, fontSize: 14 }}>{desc}</p>
                 </div>
               ))}
             </div>
@@ -379,8 +363,7 @@ function SignedOutLandingPage({ demoEnabled }: { demoEnabled: boolean }) {
 
         <section className="border-b border-border">
           <div data-reveal className="mx-auto max-w-4xl px-5 py-24 text-center">
-            <Layers className="mx-auto h-6 w-6 text-accent-text" />
-            <h2 className="mt-4 text-3xl font-semibold tracking-tight text-fg sm:text-4xl">Bring order to your internal requests</h2>
+            <h2 className="text-balance text-3xl font-semibold tracking-tight text-fg sm:text-4xl">Bring order to your internal requests</h2>
             <p className="mx-auto mt-3 max-w-xl text-muted">
               Start in minutes. Every AI suggestion waits for a human to approve it.
             </p>

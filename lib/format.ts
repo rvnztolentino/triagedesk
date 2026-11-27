@@ -54,3 +54,11 @@ export function relativeTime(value: string | number | Date) {
   const months = Math.round(days / 30);
   return future ? `in ${months}mo` : `${months}mo ago`;
 }
+
+// Turns a stored enum value into a display label: "in-progress" → "In progress",
+// "high" → "High". Only the first letter is raised, so the label reads as a
+// phrase rather than a title.
+export function sentenceCase(value: string) {
+  const text = value.replace(/[-_]+/g, " ").trim();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

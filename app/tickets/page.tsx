@@ -2,7 +2,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { ArrowLeft, ArrowRight, Building2, Ticket, UserCheck } from "lucide-react";
 import { requireWorkspaceContext } from "@/lib/auth";
-import { formatDate } from "@/lib/format";
+import { formatDate, sentenceCase } from "@/lib/format";
+import { priorityHue } from "@/lib/hues";
 import { listDepartments, listTickets } from "@/lib/store";
 import { getRuntimeSetupStatus } from "@/lib/supabase";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
@@ -142,11 +143,11 @@ async function TicketTable({
                     </div>
                   </div>
                   <div className="cluster" style={{ gap: 10 }}>
-                    <span className="badge" data-hue="neutral">
-                      {ticket.priority}
+                    <span className="badge" data-hue={priorityHue(ticket.priority)}>
+                      {sentenceCase(ticket.priority)}
                     </span>
                     <span className="badge" data-hue="neutral">
-                      {ticket.status.replace("-", " ")}
+                      {sentenceCase(ticket.status)}
                     </span>
                   </div>
                 </div>
@@ -158,7 +159,7 @@ async function TicketTable({
 
       {totalPages > 1 ? (
         <div className="between wrap" style={{ marginTop: 6, gap: 12 }}>
-          <span className="mono faint" style={{ fontSize: 12 }}>
+          <span className="faint tabular-nums" style={{ fontSize: 12.5 }}>
             Showing {pageStart + 1}-{Math.min(pageStart + visibleTickets.length, filteredTickets.length)} of {filteredTickets.length}
           </span>
           <div className="cluster" style={{ gap: 8 }}>
@@ -170,7 +171,7 @@ async function TicketTable({
             >
               <ArrowLeft size={14} /> Prev
             </Link>
-            <span className="mono faint" style={{ fontSize: 12 }}>
+            <span className="faint tabular-nums" style={{ fontSize: 12.5 }}>
               Page {currentPage} of {totalPages}
             </span>
             <Link

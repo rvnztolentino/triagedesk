@@ -3,6 +3,8 @@ import { Building2, Sparkles } from "lucide-react";
 import { requireWorkspaceAdminContext } from "@/lib/auth";
 import { listDepartments, listReviewItems } from "@/lib/store";
 import { getRuntimeSetupStatus } from "@/lib/supabase";
+import { sentenceCase } from "@/lib/format";
+import { priorityHue } from "@/lib/hues";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
 
 export const dynamic = "force-dynamic";
@@ -25,15 +27,15 @@ export async function ReviewQueueView({ workspaceSlug }: { workspaceSlug?: strin
         <h1 className="page-title">
           Requests awaiting review
         </h1>
-        <p className="page-sub">AI-triaged requests waiting for a human approve / edit / reject decision.</p>
+        <p className="page-sub">Check what the AI suggested, then approve, edit, or reject each request.</p>
       </div>
 
       <div className="card">
         <div className="panel-head">
           <div className="section-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Sparkles size={16} className="accent-text" /> Auto-triage pending
+            Pending review
           </div>
-          <span className="badge" data-hue="warn">
+          <span className="badge" data-hue={queue.length > 0 ? "warn" : "neutral"}>
             {queue.length}
           </span>
         </div>
@@ -81,7 +83,7 @@ export async function ReviewQueueView({ workspaceSlug }: { workspaceSlug?: strin
                         {request.description}
                       </div>
                       <div className="cluster wrap" style={{ gap: 10, marginTop: 5 }}>
-                        <span className="mono faint" style={{ fontSize: 11.5 }}>
+                        <span className="faint tabular-nums" style={{ fontSize: 11.5 }}>
                           {new Date(request.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                         </span>
                         <span className="faint" style={{ fontSize: 11.5 }}>
@@ -90,11 +92,11 @@ export async function ReviewQueueView({ workspaceSlug }: { workspaceSlug?: strin
                       </div>
                     </div>
                     <div className="cluster" style={{ gap: 10 }}>
-                      <span className="badge" data-hue="neutral">
-                        {triage.priority}
+                      <span className="badge" data-hue={priorityHue(triage.priority)}>
+                        {sentenceCase(triage.priority)}
                       </span>
-                      <span className="badge" data-hue="accent">
-                        <Sparkles size={11} /> {triage.category}
+                      <span className="badge" data-hue="neutral">
+                        {triage.category}
                       </span>
                     </div>
                   </div>

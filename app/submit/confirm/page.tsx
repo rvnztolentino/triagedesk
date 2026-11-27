@@ -3,7 +3,9 @@ import { ArrowRight, Building2, Check, FileText, Plus, Sparkles } from "lucide-r
 import { AttachmentFileName } from "@/components/attachment-file-name";
 import { isDemoUser, requireWorkspaceContext } from "@/lib/auth";
 import { DEMO_SIGNUP_HREF } from "@/lib/demo-ui";
-import { getLatestRequestBundle, getRequestBundle } from "@/lib/store";
+import { sentenceCase } from "@/lib/format";
+import { priorityHue } from "@/lib/hues";
+import { getLatestRequestBundle, getRequestBundle, listDepartments } from "@/lib/store";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
 
 export const dynamic = "force-dynamic";
@@ -14,9 +16,14 @@ export async function SubmitConfirmView({ searchParams, requestId, workspaceSlug
   const isAdmin = membership.role === "admin" || membership.role === "owner";
   const params = searchParams ? await searchParams : {};
   const targetRequestId = requestId ?? params.id;
-  const result = targetRequestId
-    ? await getRequestBundle(targetRequestId, isAdmin ? undefined : user.id, workspace.id)
-    : await getLatestRequestBundle(isAdmin ? undefined : user.id, workspace.id);
+  // Departments give the display name ("IT", not "it"). Read alongside the
+  // bundle so the page waits on one round trip, not two.
+  const [result, departments] = await Promise.all([
+    targetRequestId
+      ? getRequestBundle(targetRequestId, isAdmin ? undefined : user.id, workspace.id)
+      : getLatestRequestBundle(isAdmin ? undefined : user.id, workspace.id),
+    listDepartments(workspace.id),
+  ]);
 
   if (!result) {
     return (
@@ -56,13 +63,12 @@ export async function SubmitConfirmView({ searchParams, requestId, workspaceSlug
 
         <div className="card card-pad" style={{ marginTop: 20, textAlign: "left", background: "var(--surface-2)" }}>
           <div className="between" style={{ marginBottom: 10 }}>
-            <div className="eyebrow">Suggested title</div>
-            <span className="badge" data-hue="accent"><Sparkles size={11} /> AI</span>
+            <div className="eyebrow cluster" style={{ gap: 6 }}><Sparkles size={13} aria-hidden="true" /> Suggested by AI</div>
           </div>
           <div style={{ fontWeight: 650, fontSize: 15.5 }}>{triage.title}</div>
           <div className="cluster wrap" style={{ gap: 8, marginTop: 12 }}>
-            <span className="badge" data-hue="neutral">{triage.priority}</span>
-            <span className="chip"><Building2 size={13} /> {triage.department}</span>
+            <span className="badge" data-hue={priorityHue(triage.priority)}>{sentenceCase(triage.priority)}</span>
+            <span className="chip"><Building2 size={13} /> {departments.find((d) => d.id === triage.department)?.name ?? sentenceCase(triage.department)}</span>
             <span className="chip">{triage.category}</span>
           </div>
           <div className="ai-reason" style={{ marginTop: 12 }}>{triage.priorityReasoning}</div>

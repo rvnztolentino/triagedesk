@@ -5,15 +5,12 @@ import { SubmitButton } from "@/components/submit-button";
 import { WorkspaceOpenLink } from "@/components/workspace-open-link";
 import { getActiveWorkspaceAccess, isDemoUser, requireUser } from "@/lib/auth";
 import { DEMO_SIGNUP_HREF } from "@/lib/demo-ui";
+import { sentenceCase } from "@/lib/format";
 import { countOwnedWorkspaces, listUserWorkspaces, MAX_WORKSPACES_PER_USER } from "@/lib/workspaces";
+import { roleHue } from "@/lib/hues";
 
 export const dynamic = "force-dynamic";
 
-const ROLE_HUE: Record<string, string> = {
-  owner: "active",
-  admin: "info",
-  requester: "neutral",
-};
 
 function glyph(name: string) {
   return name.replace(/[^a-zA-Z]/g, "").slice(0, 2).toUpperCase() || "WS";
@@ -65,8 +62,8 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
                 <div style={{ minWidth: 0 }}>
                   <div className="cluster wrap" style={{ gap: 8 }}>
                     <span style={{ fontWeight: 700, fontSize: 19 }}>{activeWorkspace.workspace.name}</span>
-                    <span className="badge" data-hue={ROLE_HUE[activeWorkspace.membership.role] ?? "neutral"}>
-                      {activeWorkspace.membership.role}
+                    <span className="badge" data-hue={roleHue(activeWorkspace.membership.role)}>
+                      {sentenceCase(activeWorkspace.membership.role)}
                     </span>
                   </div>
                   <div className="muted" style={{ fontSize: 13.5, marginTop: 3 }}>
@@ -140,7 +137,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
                 </span>
                 <div className="section-title">Create a workspace</div>
               </div>
-              <span className="badge mono" data-hue={atWorkspaceLimit ? "warn" : "neutral"} title="Workspaces you own vs. your limit">
+              <span className="badge" data-hue={atWorkspaceLimit ? "warn" : "neutral"} title="Workspaces you own vs. your limit">
                 {ownedCount}/{MAX_WORKSPACES_PER_USER}
               </span>
             </div>

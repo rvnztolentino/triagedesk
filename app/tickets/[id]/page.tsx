@@ -5,10 +5,9 @@ import { AttachmentFileName } from "@/components/attachment-file-name";
 import { ConfidenceMeter } from "@/components/confidence-meter";
 import { TicketUpdateForm } from "@/components/ticket-update-form";
 import { getUserProfile, requireWorkspaceContext } from "@/lib/auth";
-import { formatDateTime, relativeTime } from "@/lib/format";
+import { formatDateTime, relativeTime, sentenceCase } from "@/lib/format";
+import { priorityHue } from "@/lib/hues";
 import { getTicketDetail, listDepartments } from "@/lib/store";
-import { ticketStatusBadgeClass } from "@/lib/ticket-status";
-import { cn } from "@/lib/utils";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
 import { listTicketAssignees } from "@/lib/workspaces";
 
@@ -55,10 +54,10 @@ export async function TicketDetailView({ params, workspaceSlug }: { params: Prom
         <div style={{ minWidth: 0 }}>
           <div className="cluster wrap" style={{ gap: 10 }}>
             <span className="mono faint" style={{ fontSize: 12 }}>{ticket.id}</span>
-            <span className={cn("border text-[10px] px-2 py-1 uppercase tracking-wider font-medium rounded-md", ticketStatusBadgeClass(ticket.status))}>
-              {ticket.status.replace("-", " ")}
+            <span className="badge" data-hue="neutral">
+              {sentenceCase(ticket.status)}
             </span>
-            <span className="badge" data-hue="neutral">{ticket.priority} priority</span>
+            <span className="badge" data-hue={priorityHue(ticket.priority)}>{sentenceCase(ticket.priority)} priority</span>
           </div>
           <h1 className="page-title" style={{ marginTop: 10 }}>{ticket.title}</h1>
         </div>

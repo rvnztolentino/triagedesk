@@ -5,6 +5,8 @@ import { AlertTriangle, Copy, LoaderCircle, Search, TicketPlus } from "lucide-re
 import { markDuplicateAction } from "@/app/actions";
 import { SubmitButton } from "@/components/submit-button";
 import type { ActionState } from "@/lib/errors";
+import { sentenceCase } from "@/lib/format";
+import { priorityHue } from "@/lib/hues";
 import type { TicketRecord } from "@/lib/schema";
 
 const initialState: ActionState = {};
@@ -66,9 +68,9 @@ export function DuplicateReviewForm({ requestId, tickets, approveFormId, workspa
                 >
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-sm font-medium text-fg truncate">{ticket.title}</span>
-                    <span className="font-mono text-[10px] font-medium text-muted shrink-0">{ticket.id}</span>
+                    <span className="mono shrink-0 text-[11px] text-faint">{ticket.id}</span>
                   </div>
-                  <div className="mt-1 text-xs text-muted truncate">{ticket.location} · {ticket.status} · {ticket.department}</div>
+                  <div className="mt-1 text-xs text-muted truncate">{ticket.location} · {sentenceCase(ticket.status)} · {ticket.department}</div>
                 </button>
               ))
             )}
@@ -76,15 +78,15 @@ export function DuplicateReviewForm({ requestId, tickets, approveFormId, workspa
         </div>
 
         <div className="rounded-[var(--radius-control)] border border-border bg-bg p-4">
-          <div className="font-mono text-xs font-medium text-muted uppercase tracking-[0.1em] mb-3">Selected ticket</div>
+          <div className="label mb-3">Selected ticket</div>
           {selectedTicket ? (
             <div className="space-y-2">
-              <div className="font-mono text-[10px] font-medium text-accent-text">{selectedTicket.id}</div>
+              <div className="mono text-[11px] text-faint">{selectedTicket.id}</div>
               <div className="text-sm font-medium text-fg leading-snug">{selectedTicket.title}</div>
               <div className="text-xs text-muted">{selectedTicket.location}</div>
               <div className="flex flex-wrap gap-2 pt-2">
-                <span className="font-mono text-[10px] px-2 py-1 rounded-md bg-surface-hover text-muted uppercase">{selectedTicket.status}</span>
-                <span className="font-mono text-[10px] px-2 py-1 rounded-md bg-surface-hover text-muted uppercase">{selectedTicket.priority}</span>
+                <span className="badge" data-hue="neutral">{sentenceCase(selectedTicket.status)}</span>
+                <span className="badge" data-hue={priorityHue(selectedTicket.priority)}>{sentenceCase(selectedTicket.priority)}</span>
               </div>
             </div>
           ) : (

@@ -72,7 +72,7 @@ export default async function JoinWorkspacePage({
             <input type="hidden" name="workspaceSlug" value={workspaceSlug} />
             <input type="hidden" name="code" value={code} />
             <div className="rounded-[var(--radius-control)] border border-border bg-bg px-4 py-3">
-              <p className="font-mono text-xs font-medium uppercase tracking-[0.1em] text-muted">Assigned workspace role</p>
+              <p className="label">Assigned workspace role</p>
               <p className="text-sm text-fg capitalize mt-1">{invite?.role}</p>
             </div>
             <SubmitButton pendingText="Joining workspace...">

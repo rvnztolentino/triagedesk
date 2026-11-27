@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { AlertTriangle, MessageSquare } from "lucide-react";
 import { updateTicketAction } from "@/app/actions";
 import { CharLimitedTextarea } from "@/components/char-limited-textarea";
+import { sentenceCase } from "@/lib/format";
 import { priorities, ticketStatuses, type DepartmentRecord, type Priority } from "@/lib/schema";
 import type { ActionState } from "@/lib/errors";
 
@@ -47,27 +48,29 @@ export function TicketUpdateForm({
           <MessageSquare size={18} className="text-muted" /> Update ticket
         </h3>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <label htmlFor="status" className="font-mono text-xs font-medium text-muted uppercase tracking-[0.1em]">Status</label>
+        {/* Side by side on a phone, where the form spans the screen; stacked in the
+            narrow desktop column so a value like "In progress" never truncates. */}
+        <div className="grid grid-cols-2 md:grid-cols-1 gap-4">
+          <div className="field">
+            <label htmlFor="status" className="label">Status</label>
             <select id="status" name="status" defaultValue={status} className="select">
               {ticketStatuses.map((value) => (
-                <option key={value} value={value}>{value.replace("-", " ")}</option>
+                <option key={value} value={value}>{sentenceCase(value)}</option>
               ))}
             </select>
           </div>
-          <div className="space-y-2">
-            <label htmlFor="priority" className="font-mono text-xs font-medium text-muted uppercase tracking-[0.1em]">Priority</label>
+          <div className="field">
+            <label htmlFor="priority" className="label">Priority</label>
             <select id="priority" name="priority" defaultValue={priority} className="select">
               {priorities.map((value) => (
-                <option key={value} value={value}>{value}</option>
+                <option key={value} value={value}>{sentenceCase(value)}</option>
               ))}
             </select>
           </div>
         </div>
 
-        <div className="space-y-2">
-          <label htmlFor="department" className="font-mono text-xs font-medium text-muted uppercase tracking-[0.1em]">Department</label>
+        <div className="field">
+          <label htmlFor="department" className="label">Department</label>
           <select id="department" name="department" defaultValue={department} className="select">
             {departments.map((item) => (
               <option key={item.id} value={item.id}>{item.name}</option>
@@ -75,8 +78,8 @@ export function TicketUpdateForm({
           </select>
         </div>
 
-        <div className="space-y-2">
-          <label htmlFor="assigneeUserId" className="font-mono text-xs font-medium text-muted uppercase tracking-[0.1em]">Assignee</label>
+        <div className="field">
+          <label htmlFor="assigneeUserId" className="label">Assignee</label>
           <select id="assigneeUserId" name="assigneeUserId" defaultValue={assigneeUserId} className="select">
             <option value="">Unassigned</option>
             {assignees.map((item) => (
@@ -85,14 +88,14 @@ export function TicketUpdateForm({
           </select>
         </div>
 
-        <div className="space-y-2">
-          <label htmlFor="resolutionNotes" className="font-mono text-xs font-medium text-muted uppercase tracking-[0.1em]">Resolution Notes</label>
+        <div className="field">
+          <label htmlFor="resolutionNotes" className="label">Resolution notes</label>
           <CharLimitedTextarea id="resolutionNotes" name="resolutionNotes" defaultValue={resolutionNotes} max={4000} rows={3} className="textarea" />
         </div>
 
-        <div className="space-y-2">
-          <label htmlFor="note" className="font-mono text-xs font-medium text-muted uppercase tracking-[0.1em]">Internal Note</label>
-          <CharLimitedTextarea id="note" name="note" max={2000} rows={2} placeholder="Add a note or update..." className="textarea" />
+        <div className="field">
+          <label htmlFor="note" className="label">Internal note</label>
+          <CharLimitedTextarea id="note" name="note" max={2000} rows={2} placeholder="Add a note or update" className="textarea" />
         </div>
 
         <div className="flex justify-end">
