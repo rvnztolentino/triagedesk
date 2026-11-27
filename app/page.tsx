@@ -111,12 +111,20 @@ function SectionHead({ title, sub, center = false }: { title: string; sub?: stri
   );
 }
 
-// A plain product frame: the screen name in the bar, the real UI below. No
-// window-control dots; they are decoration that says nothing about the product.
+// A product frame styled as a macOS window: close, minimize, and zoom controls,
+// then the screen name in the title bar, with the real UI below. The controls
+// are decorative, so they are hidden from assistive tech.
 function PreviewWindow({ title, children, className = "" }: { title: string; children: React.ReactNode; className?: string }) {
   return (
     <div className={cn("overflow-hidden rounded-[var(--radius-card)] border border-border bg-surface", className)} style={{ boxShadow: "var(--shadow-md)" }}>
-      <div className="border-b border-border px-4 py-2.5 text-xs font-medium text-muted">{title}</div>
+      <div className="flex items-center gap-3 border-b border-border bg-surface-2 px-4 py-2.5">
+        <div className="flex gap-1.5" aria-hidden="true">
+          <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />
+          <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
+          <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
+        </div>
+        <span className="text-xs font-medium text-muted">{title}</span>
+      </div>
       {children}
     </div>
   );
