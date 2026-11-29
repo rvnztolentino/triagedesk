@@ -5,7 +5,10 @@ import {
   requireSupabaseAdminClient,
 } from "@/lib/supabase";
 import {
+  activeTicketStatuses,
+  agingTicketCutoff,
   defaultDepartmentIds,
+  finishedTicketStatuses,
   isOpenRequest,
   openRequestStatuses,
   priorityRank,
@@ -26,11 +29,14 @@ import {
   type RequestTicket,
   type SimilarTicket,
   type TicketActivityRecord,
+  type TicketListFilter,
+  type TicketListItem,
   type TicketNoteRecord,
   type TicketRecord,
   type TicketStatus,
   type TriageDraft,
   type TriageResultRecord,
+  urgentPriorities,
 } from "@/lib/schema";
 import { assertWorkspaceMutable, DEMO_WORKSPACE_ID, MAX_CUSTOM_WORKSPACE_DEPARTMENTS, requireAssignableWorkspaceMember } from "@/lib/workspaces";
 import { mentionsHazard } from "@/lib/triage";
@@ -67,18 +73,17 @@ export interface DashboardData {
   counts: {
     newRequests: number;
     openTickets: number;
-    highPriority: number;
-    assigned: number;
+    urgent: number;
+    unassigned: number;
+    assignedToViewer: number;
+    aging: number;
     resolved: number;
-    averageResolutionHours: number;
-    slaRisk: number;
-    agingTickets: number;
   };
   priorityDistribution: { priority: Priority; count: number }[];
   departmentWorkload: { department: Department; count: number }[];
   resolutionTrend: { label: string; resolved: number }[];
   recentActivity: TicketActivityRecord[];
-  featuredReview?: ReviewItem;
+  featuredReview?: ReviewQueueItem;
 }
 
 type SupabaseRow = Record<string, unknown>;
@@ -617,16 +622,15 @@ function emptyDashboardData(): DashboardData {
     counts: {
       newRequests: 0,
       openTickets: 0,
-      highPriority: 0,
-      assigned: 0,
+      urgent: 0,
+      unassigned: 0,
+      assignedToViewer: 0,
+      aging: 0,
       resolved: 0,
-      averageResolutionHours: 0,
-      slaRisk: 0,
-      agingTickets: 0,
     },
-    priorityDistribution: countByPriority([]),
+    priorityDistribution: (["critical", "high", "medium", "low"] as Priority[]).map((priority) => ({ priority, count: 0 })),
     departmentWorkload: countByDepartment([]),
-    resolutionTrend: buildResolutionTrend([]),
+    resolutionTrend: buildResolutionTrend([], resolutionTrendDays()),
     recentActivity: [],
   };
 }
@@ -709,24 +713,25 @@ async function addActivity(
   return activity;
 }
 
-async function fetchTicketRows(client: SupabaseClient, statusFilter?: string, requesterUserId?: string, workspaceId = DEMO_WORKSPACE_ID) {
-  let query = client.from("tickets").select("*").eq("workspace_id", workspaceId);
+const ROW_BATCH_SIZE = 1000;
 
-  if (requesterUserId) {
-    query = query.eq("requester_user_id", requesterUserId);
+// Reads every matching row, past the API's row limit (usually 1,000). Each batch starts
+// after the last id, so rows changing mid-read are neither skipped nor counted twice,
+// and it stops at the total, so a lower limit than the batch size is fine too.
+// `readBatch` must select the id, order by it ascending, and return an exact count.
+async function readAllRows(
+  readBatch: (afterId: string) => PromiseLike<{ data: unknown; error: SupabaseError; count: number | null }>,
+  context: string,
+) {
+  const rows: SupabaseRow[] = [];
+  for (;;) {
+    const { data, error, count } = await readBatch(rows.length > 0 ? asString(rows[rows.length - 1].id) : "");
+    requireNoError(error, context);
+    const batch = (data ?? []) as SupabaseRow[];
+    rows.push(...batch);
+    // The count covers only what is left after the last id, including this batch.
+    if (batch.length === 0 || batch.length >= (count ?? batch.length)) return rows;
   }
-
-  if (statusFilter === "active") {
-    query = query.in("status", ["new", "open", "in-progress"]);
-  } else if (statusFilter === "resolved") {
-    query = query.in("status", ["resolved", "closed"]);
-  } else if (statusFilter && statusFilter !== "all") {
-    query = query.eq("status", statusFilter);
-  }
-
-  const { data, error } = await query.order("created_at", { ascending: false });
-  requireNoError(error, "List tickets");
-  return ((data ?? []) as SupabaseRow[]).map(ticketFromRow);
 }
 
 async function getLatestTriage(client: SupabaseClient, requestId: string, workspaceId = DEMO_WORKSPACE_ID) {
@@ -782,19 +787,18 @@ async function listRequestAttachmentsFromClient(client: SupabaseClient, requestI
 }
 
 // Everything a review screen shows for one request. The three reads do not depend on
-// each other, so they run together. Pass `candidates` when the caller already holds
-// the workspace's tickets, and `requesterUserId` to match a requester against their
-// own tickets only.
+// each other, so they run together. Pass `requesterUserId` to match a requester against
+// their own tickets only.
 async function loadReviewItem(
   client: SupabaseClient,
   request: RequestRecord,
   workspaceId: string,
-  options: { candidates?: SimilarityCandidate[] | Promise<SimilarityCandidate[]>; requesterUserId?: string } = {},
+  requesterUserId?: string,
 ): Promise<ReviewItem | undefined> {
   const [triage, attachments, candidates] = await Promise.all([
     getLatestTriage(client, request.id, workspaceId),
     listRequestAttachmentsFromClient(client, request.id, workspaceId),
-    options.candidates ?? fetchSimilarityCandidates(client, workspaceId, options.requesterUserId),
+    fetchSimilarityCandidates(client, workspaceId, requesterUserId),
   ]);
   if (!triage) return undefined;
 
@@ -808,9 +812,8 @@ async function loadReviewItem(
 
 async function getLatestNeedsReview(
   client: SupabaseClient,
-  workspaceId = DEMO_WORKSPACE_ID,
-  candidates?: Promise<SimilarityCandidate[]>,
-): Promise<ReviewItem | undefined> {
+  workspaceId: string,
+): Promise<ReviewQueueItem | undefined> {
   const { data, error } = await client
     .from("requests")
     .select("*")
@@ -823,7 +826,9 @@ async function getLatestNeedsReview(
 
   if (!data) return undefined;
 
-  return loadReviewItem(client, requestFromRow(data as SupabaseRow), workspaceId, { candidates });
+  const request = requestFromRow(data as SupabaseRow);
+  const triage = await getLatestTriage(client, request.id, workspaceId);
+  return triage ? { request, triage } : undefined;
 }
 
 export async function resetWorkspaceData(workspaceId = DEMO_WORKSPACE_ID) {
@@ -947,6 +952,11 @@ export async function deleteWorkspaceDepartment(input: unknown, actorRole: "admi
     .eq("id", parsed.id)
     .select("id")
     .maybeSingle();
+  // 23503: the foreign keys from tickets and triage results. The database decides, so a
+  // ticket created at the same moment cannot lose its department.
+  if ((error as { code?: string } | null)?.code === "23503") {
+    throw new PublicError("This department can't be deleted because existing tickets or triage results use it.");
+  }
   requireNoError(error, "Delete department");
   if (!data) throw new Error("Department not found.");
 }
@@ -1128,7 +1138,7 @@ export async function getRequestBundle(requestId: string, requesterUserId?: stri
 
   const request = requestFromRow(data as SupabaseRow);
   const [item, messages, ticket] = await Promise.all([
-    loadReviewItem(client, request, workspaceId, { requesterUserId }),
+    loadReviewItem(client, request, workspaceId, requesterUserId),
     listRequestMessages(client, request.id, workspaceId),
     getRequestTicket(client, request, workspaceId, requesterUserId),
   ]);
@@ -1182,6 +1192,14 @@ async function getRequestTicket(
   };
 }
 
+// PostgREST refuses a page past the end, which an old link can ask for. Show the first
+// page instead.
+async function readPageOrFirst<T extends { error: { code?: string } | null }>(readPage: (page: number) => PromiseLike<T>, page: number) {
+  const result = await readPage(page);
+  if (result.error?.code !== "PGRST103" || page === 1) return { page, result };
+  return { page: 1, result: await readPage(1) };
+}
+
 export const REQUESTS_PER_PAGE = 10;
 
 // One page of requests, filtered and counted by the database. Pass `requesterUserId`
@@ -1210,13 +1228,7 @@ export async function listRequests(
     return query.order("created_at", { ascending: false }).order("id", { ascending: false }).range(start, start + REQUESTS_PER_PAGE - 1);
   };
 
-  let page = input.page;
-  let result = await readPage(page);
-  // PostgREST refuses a page past the end, which an old link can ask for.
-  if (result.error?.code === "PGRST103" && page > 1) {
-    page = 1;
-    result = await readPage(page);
-  }
+  const { page, result } = await readPageOrFirst(readPage, input.page);
   requireNoError(result.error, "List requests");
 
   const rows = (result.data ?? []) as SupabaseRow[];
@@ -1456,10 +1468,73 @@ export async function getLatestRequestBundle(requesterUserId?: string, workspace
   return data ? getRequestBundle(asString((data as SupabaseRow).id), requesterUserId, workspaceId) : undefined;
 }
 
-export async function listTickets(statusFilter?: string, requesterUserId?: string, workspaceId = DEMO_WORKSPACE_ID) {
+export const TICKETS_PER_PAGE = 10;
+
+// One page of tickets, filtered, sorted, and counted by the database. Pass
+// `requesterUserId` for requesters so they only list their own. `term` must already be
+// sanitized by globalSearchQuerySchema, and assignee ids must come from the workspace's
+// members, because both are interpolated into PostgREST `or()` filters.
+export async function listTickets(filter: TicketListFilter, workspaceId: string): Promise<{ items: TicketListItem[]; total: number; page: number }> {
   const client = getSupabaseAdminClient();
-  if (!client) return [];
-  return fetchTicketRows(client, statusFilter, requesterUserId, workspaceId);
+  if (!client) return { items: [], total: 0, page: 1 };
+
+  const agingBefore = agingTicketCutoff();
+  const readPage = (page: number) => {
+    let query = client
+      .from("tickets")
+      .select("id, title, department, assignee_user_id, location, status, priority, updated_at", { count: "exact" })
+      .eq("workspace_id", workspaceId);
+    if (filter.requesterUserId) query = query.eq("requester_user_id", filter.requesterUserId);
+
+    if (filter.status === "active") query = query.in("status", [...activeTicketStatuses]);
+    else if (filter.status === "resolved") query = query.in("status", [...finishedTicketStatuses]);
+    else if (filter.status === "resolved-only") query = query.eq("status", "resolved");
+    else if (filter.status) query = query.eq("status", filter.status);
+
+    if (filter.priority === "urgent") query = query.in("priority", [...urgentPriorities]);
+    else if (filter.priority) query = query.eq("priority", filter.priority);
+
+    if (filter.department) query = query.eq("department", filter.department);
+    if (filter.aging) query = query.lt("created_at", agingBefore);
+
+    if (filter.assignee && "id" in filter.assignee) {
+      query = query.eq("assignee_user_id", filter.assignee.id);
+    } else if (filter.assignee?.noneOf.length) {
+      query = query.or(`assignee_user_id.is.null,assignee_user_id.not.in.(${filter.assignee.noneOf.join(",")})`);
+    }
+    // Separate or() calls are combined with AND.
+    if (filter.term) {
+      const pattern = `"%${filter.term}%"`;
+      query = query.or(["id", "title", "description", "location"].map((column) => `${column}.ilike.${pattern}`).join(","));
+    }
+
+    if (filter.sort === "priority") query = query.order("priority_rank", { ascending: false }).order("created_at", { ascending: true });
+    else if (filter.sort === "updated") query = query.order("updated_at", { ascending: false });
+    else query = query.order("created_at", { ascending: filter.sort === "oldest" });
+
+    const start = (page - 1) * TICKETS_PER_PAGE;
+    // The id breaks ties, so a ticket cannot appear on two pages or none.
+    return query.order("id", { ascending: false }).range(start, start + TICKETS_PER_PAGE - 1);
+  };
+
+  const { page, result } = await readPageOrFirst(readPage, filter.page);
+  requireNoError(result.error, "List tickets");
+
+  const rows = (result.data ?? []) as SupabaseRow[];
+  return {
+    items: rows.map((row) => ({
+      id: asString(row.id),
+      title: asString(row.title),
+      department: asDepartment(row.department),
+      assigneeUserId: row.assignee_user_id ? asString(row.assignee_user_id) : undefined,
+      location: asString(row.location),
+      status: asTicketStatus(row.status),
+      priority: asPriority(row.priority),
+      updatedAt: asString(row.updated_at),
+    })),
+    total: result.count ?? rows.length,
+    page,
+  };
 }
 
 // An admin can rewrite the AI's summary at approval, and the ticket keeps only the
@@ -2013,89 +2088,114 @@ export async function unassignMemberTickets(workspaceId: string, memberUserId: s
   }
 }
 
-export async function getDashboardData(workspaceId = DEMO_WORKSPACE_ID): Promise<DashboardData> {
+// `viewer` is the admin looking at the dashboard, and the members a ticket can be
+// assigned to, which can still be loading so it shares the wait with the reads here. Each ticket count follows the same rules as the list its card opens.
+export async function getDashboardData(
+  workspaceId = DEMO_WORKSPACE_ID,
+  viewer: { userId: string; assigneeIds: string[] | Promise<string[]> } = { userId: "", assigneeIds: [] },
+): Promise<DashboardData> {
   const client = getSupabaseAdminClient();
   if (!client) return emptyDashboardData();
 
-  // The featured review item is matched against the same ticket read the counters
-  // use, and the queue size is a count instead of every request row in the workspace.
-  const ticketsRead = fetchTicketRows(client, "all", undefined, workspaceId);
-  const [tickets, reviewItem, activityResult, newRequestsResult] = await Promise.all([
-    ticketsRead,
-    getLatestNeedsReview(client, workspaceId, ticketsRead),
+  const trendDays = resolutionTrendDays();
+  const trendStart = `"${trendDays[0].key}T00:00:00.000Z"`;
+  // Finished tickets are only counted, or read for the last 7 days, so the dashboard
+  // does not slow down as they build up.
+  const [assigneeIds, active, finishedRecently, finishedResult, featuredReview, activityResult, newRequestsResult] = await Promise.all([
+    viewer.assigneeIds,
+    readAllRows(
+      (afterId) =>
+        client
+          .from("tickets")
+          .select("id, priority, department, assignee_user_id, created_at", { count: "exact" })
+          .eq("workspace_id", workspaceId)
+          .in("status", [...activeTicketStatuses])
+          .gt("id", afterId)
+          .order("id", { ascending: true })
+          .limit(ROW_BATCH_SIZE),
+      "List active tickets",
+    ),
+    readAllRows(
+      (afterId) =>
+        client
+          .from("tickets")
+          .select("id, resolved_at, closed_at", { count: "exact" })
+          .eq("workspace_id", workspaceId)
+          .or(`resolved_at.gte.${trendStart},and(resolved_at.is.null,closed_at.gte.${trendStart})`)
+          .gt("id", afterId)
+          .order("id", { ascending: true })
+          .limit(ROW_BATCH_SIZE),
+      "List recently finished tickets",
+    ),
+    client.from("tickets").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).in("status", [...finishedTicketStatuses]),
+    getLatestNeedsReview(client, workspaceId),
     client.from("ticket_activity").select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(20),
     client.from("requests").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("status", "needs-review"),
   ]);
+  requireNoError(finishedResult.error, "Count finished tickets");
   requireNoError(activityResult.error, "List recent activity");
   requireNoError(newRequestsResult.error, "Count new requests");
 
-  const activeTickets = tickets.filter((ticket) => ["new", "open", "in-progress"].includes(ticket.status));
-  const resolvedTickets = tickets.filter((ticket) => ticket.resolvedAt);
-  const totalResolutionMs = resolvedTickets.reduce((sum, ticket) => {
-    return sum + (new Date(ticket.resolvedAt || ticket.updatedAt).getTime() - new Date(ticket.createdAt).getTime());
-  }, 0);
-  const averageResolutionHours = resolvedTickets.length ? totalResolutionMs / resolvedTickets.length / 1000 / 60 / 60 : 0;
+  const assignable = new Set(assigneeIds);
+  const agingBefore = new Date(agingTicketCutoff()).getTime();
+  const countActive = (matches: (row: SupabaseRow) => boolean) => active.filter(matches).length;
 
   return {
     counts: {
       newRequests: newRequestsResult.count ?? 0,
-      openTickets: activeTickets.length,
-      highPriority: activeTickets.filter((ticket) => ["high", "critical"].includes(ticket.priority)).length,
-      assigned: activeTickets.filter((ticket) => ticket.assigneeUserId).length,
-      resolved: tickets.filter((ticket) => ["resolved", "closed"].includes(ticket.status)).length,
-      averageResolutionHours,
-      slaRisk: activeTickets.filter((ticket) => ticket.priority === "critical" || (ticket.priority === "high" && ticket.status !== "in-progress")).length,
-      agingTickets: activeTickets.filter((ticket) => Date.now() - new Date(ticket.createdAt).getTime() > 1000 * 60 * 60 * 12).length,
+      openTickets: active.length,
+      urgent: countActive((row) => (urgentPriorities as readonly Priority[]).includes(asPriority(row.priority))),
+      // Someone who can no longer be assigned tickets does not count as an assignee.
+      unassigned: countActive((row) => !assignable.has(asString(row.assignee_user_id))),
+      assignedToViewer: countActive((row) => Boolean(viewer.userId) && row.assignee_user_id === viewer.userId),
+      aging: countActive((row) => new Date(asString(row.created_at)).getTime() < agingBefore),
+      resolved: finishedResult.count ?? 0,
     },
-    priorityDistribution: countByPriority(activeTickets),
-    departmentWorkload: countByDepartment(activeTickets),
-    resolutionTrend: buildResolutionTrend(tickets),
+    priorityDistribution: (["critical", "high", "medium", "low"] as Priority[]).map((priority) => ({
+      priority,
+      count: countActive((row) => row.priority === priority),
+    })),
+    departmentWorkload: countByDepartment(active),
+    resolutionTrend: buildResolutionTrend(finishedRecently, trendDays),
     recentActivity: ((activityResult.data ?? []) as SupabaseRow[]).map(activityFromRow),
-    featuredReview: reviewItem,
+    featuredReview,
   };
 }
 
-function countByPriority(tickets: TicketRecord[]) {
-  return (["critical", "high", "medium", "low"] as Priority[]).map((priority) => ({
-    priority,
-    count: tickets.filter((ticket) => ticket.priority === priority).length,
-  }));
-}
-
-function countByDepartment(tickets: TicketRecord[]) {
-  const ids = new Set<Department>(defaultDepartments.map((department) => department.id));
-  for (const ticket of tickets) {
-    ids.add(ticket.department);
+function countByDepartment(rows: SupabaseRow[]) {
+  const counts = new Map<Department, number>(defaultDepartments.map((department) => [department.id, 0]));
+  for (const row of rows) {
+    const department = asDepartment(row.department);
+    counts.set(department, (counts.get(department) ?? 0) + 1);
   }
-
-  return [...ids].map((department) => ({
-    department,
-    count: tickets.filter((ticket) => ticket.department === department).length,
-  }));
+  return [...counts].map(([department, count]) => ({ department, count }));
 }
 
-function buildResolutionTrend(tickets: TicketRecord[]) {
-  // Rolling last-7-days window (matches the "7 days" badge), keyed by UTC day so a
-  // ticket resolved today always lands in today's bucket.
+// The last 7 days including today, by UTC day, so a ticket resolved today always lands
+// in today's bucket.
+function resolutionTrendDays(now = new Date()) {
   const labelFormatter = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-  const dayKey = (value: Date) => value.toISOString().slice(0, 10);
-  const now = new Date();
-  const days = Array.from({ length: 7 }, (_, i) => {
+  return Array.from({ length: 7 }, (_, i) => {
     const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (6 - i)));
-    return { label: labelFormatter.format(date), key: dayKey(date) };
+    return { label: labelFormatter.format(date), key: date.toISOString().slice(0, 10) };
   });
-
-  return days.map(({ label, key }) => ({
-    label,
-    resolved: tickets.filter((ticket) => {
-      const date = ticket.resolvedAt ?? ticket.closedAt;
-      return date ? dayKey(new Date(date)) === key : false;
-    }).length,
-  }));
 }
 
-// The columns similarity scoring reads. A full ticket row qualifies, so a caller that
-// already holds the workspace's tickets can pass them straight in.
+function buildResolutionTrend(rows: SupabaseRow[], days: { label: string; key: string }[]) {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const finishedAt = asString(row.resolved_at) || asString(row.closed_at);
+    if (!finishedAt) continue;
+    const key = new Date(finishedAt).toISOString().slice(0, 10);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return days.map(({ label, key }) => ({ label, resolved: counts.get(key) ?? 0 }));
+}
+
+// Duplicates are nearly always recent, so only the newest tickets are compared. This
+// keeps the cost of opening a request or ticket the same however many a workspace has.
+const SIMILARITY_CANDIDATE_LIMIT = 500;
+
 type SimilarityCandidate = Pick<TicketRecord, "id" | "requestId" | "title" | "description" | "location" | "department" | "status" | "priority">;
 
 async function fetchSimilarityCandidates(client: SupabaseClient, workspaceId: string, requesterUserId?: string): Promise<SimilarityCandidate[]> {
@@ -2107,7 +2207,7 @@ async function fetchSimilarityCandidates(client: SupabaseClient, workspaceId: st
     query = query.eq("requester_user_id", requesterUserId);
   }
 
-  const { data, error } = await query.order("created_at", { ascending: false });
+  const { data, error } = await query.order("created_at", { ascending: false }).limit(SIMILARITY_CANDIDATE_LIMIT);
   requireNoError(error, "List similar ticket candidates");
   return ((data ?? []) as SupabaseRow[]).map((row) => ({
     id: asString(row.id),

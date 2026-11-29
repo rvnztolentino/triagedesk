@@ -240,6 +240,7 @@ describe("foreign-key covering indexes", () => {
     "create index if not exists ticket_activity_workspace_request_idx on ticket_activity (workspace_id, request_id);",
     "create index if not exists ticket_activity_workspace_ticket_idx on ticket_activity (workspace_id, ticket_id);",
     "create index if not exists tickets_request_id_idx on tickets (request_id);",
+    "create index if not exists tickets_workspace_priority_rank_idx on tickets (workspace_id, priority_rank desc, created_at);",
     "create index if not exists tickets_workspace_department_idx on tickets (workspace_id, department);",
     "create index if not exists workspace_invites_created_by_idx on workspace_invites (created_by);",
     "create index if not exists workspaces_created_by_idx on workspaces (created_by);",
@@ -376,7 +377,7 @@ describe("ticket updates", () => {
 
   // "Assigned" used to count in-progress tickets, which said nothing about ownership.
   it("counts assigned tickets by assignee, not by status", () => {
-    expect(storeSource).toContain("assigned: activeTickets.filter((ticket) => ticket.assigneeUserId).length,");
+    expect(storeSource).toContain("unassigned: countActive((row) => !assignable.has(asString(row.assignee_user_id))),");
   });
 
   // The stored reasoning argues for the AI's priority. Once an admin picks a different

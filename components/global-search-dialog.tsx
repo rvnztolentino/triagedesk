@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { CornerDownLeft, Loader2, Search, Ticket, type LucideIcon } from "lucide-react";
 import { searchWorkspaceAction } from "@/app/actions";
 import type { GlobalSearchTicket } from "@/lib/schema";
-import { ticketsHref } from "@/lib/ticket-links";
+import { ticketListHref } from "@/lib/ticket-links";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
 
 export interface SearchPage {
@@ -109,7 +109,7 @@ export function GlobalSearchDialog({
     }));
     const allTickets: Option = {
       key: "all-tickets",
-      href: ticketsHref(workspaceSlug, { filter: "all", q: "", page: 1, priority: "all", dept: "all", assignee: "all" }, { q: term }),
+      href: ticketListHref(workspaceSlug, { q: term }),
       icon: Search,
       label: `Search all tickets for "${term}"`,
       group: "Tickets",

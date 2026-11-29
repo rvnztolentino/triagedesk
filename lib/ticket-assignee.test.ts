@@ -297,6 +297,15 @@ describe("ticket assignee", () => {
     expect(ticketsHref("acme", { ...current, assignee: "unassigned" }, { page: 2 })).toBe("/w/acme/tickets?filter=all&assignee=unassigned&page=2");
     expect(ticketsHref("acme", { ...current, assignee: "me" }, { assignee: "all" })).toBe("/w/acme/tickets?filter=all&page=3");
   });
+
+  it("keeps the sort and age in ticket list links, and leaves out the defaults", async () => {
+    const { ticketListHref, ticketsHref } = await import("./ticket-links");
+    const current = { filter: "active", q: "", page: 2, priority: "all", dept: "all", assignee: "all", sort: "oldest", age: "aging" };
+
+    expect(ticketsHref("acme", current, { page: 3 })).toBe("/w/acme/tickets?filter=active&sort=oldest&age=aging&page=3");
+    expect(ticketsHref("acme", current, { sort: "newest", age: "all" })).toBe("/w/acme/tickets?filter=active&page=2");
+    expect(ticketListHref("acme", { filter: "active", priority: "urgent" })).toBe("/w/acme/tickets?filter=active&priority=urgent&page=1");
+  });
 });
 
 describe("assigning at approval", () => {

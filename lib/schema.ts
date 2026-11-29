@@ -217,6 +217,38 @@ export function priorityRank(priority: Priority) {
   return priorities.indexOf(priority);
 }
 
+export const activeTicketStatuses = ["new", "open", "in-progress"] as const;
+export const finishedTicketStatuses = ["resolved", "closed"] as const;
+// "Urgent" in ticket filters and on the dashboard.
+export const urgentPriorities = ["high", "critical"] as const;
+
+// How long a ticket can be open before the dashboard points it out.
+export const AGING_TICKET_DAYS = 3;
+
+export function agingTicketCutoff(now = Date.now()) {
+  return new Date(now - AGING_TICKET_DAYS * 24 * 60 * 60 * 1000).toISOString();
+}
+
+export const ticketSorts = ["newest", "oldest", "updated", "priority"] as const;
+export type TicketSort = (typeof ticketSorts)[number];
+
+// Every filter on the ticket list. The dashboard's cards link to these, so a count there
+// has to follow the same rules as the matching filter here.
+export interface TicketListFilter {
+  // "resolved" also covers closed, as the list's Resolved tab always has.
+  status?: TicketStatus | "active" | "resolved-only";
+  priority?: Priority | "urgent";
+  department?: string;
+  // A member's id, or the members a ticket can be assigned to when looking for
+  // unassigned tickets: one held by anyone else counts as unassigned.
+  assignee?: { id: string } | { noneOf: string[] };
+  aging?: boolean;
+  term?: string;
+  sort: TicketSort;
+  page: number;
+  requesterUserId?: string;
+}
+
 export function isOpenRequest(status: RequestStatus) {
   return (openRequestStatuses as readonly RequestStatus[]).includes(status);
 }
@@ -276,6 +308,11 @@ export interface RequestListItem {
   ticket?: Pick<RequestTicket, "id" | "status">;
   createdAt: string;
 }
+
+export type TicketListItem = Pick<
+  TicketRecord,
+  "id" | "title" | "department" | "assigneeUserId" | "location" | "status" | "priority" | "updatedAt"
+>;
 
 // A request an admin closed as a duplicate of a ticket.
 export interface LinkedRequest {

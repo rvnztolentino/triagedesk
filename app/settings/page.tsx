@@ -150,8 +150,8 @@ export async function SettingsPageView({ searchParams, workspaceSlug }: { search
                       <form action={deleteWorkspaceDepartmentAction}>
                         {workspaceSlug ? <input type="hidden" name="workspaceSlug" value={workspaceSlug} /> : null}
                         <input type="hidden" name="id" value={department.id} />
-                        <button className="btn btn--danger btn--sm">
-                          <Trash2 size={14} />
+                        <button className="btn btn--danger btn--sm" aria-label={`Delete ${department.name}`}>
+                          <Trash2 size={14} aria-hidden="true" />
                         </button>
                       </form>
                     ) : null}

@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import React from "react";
 import { TicketSearch } from "./ticket-search";
 import { cn } from "@/lib/utils";
+import { sentenceCase } from "@/lib/format";
+import { AGING_TICKET_DAYS, priorities, ticketStatuses } from "@/lib/schema";
 import { ticketsHref, type TicketRouteState } from "@/lib/ticket-links";
-
-const PRIORITIES = ["low", "medium", "high", "critical"] as const;
 
 function isModifiedClick(event: React.MouseEvent<HTMLAnchorElement>) {
   return event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.button !== 0;
@@ -31,13 +31,17 @@ function matchesCurrentRouteState(href: string, current: TicketRouteState) {
   const nextPriority = nextUrl.searchParams.get("priority") || "all";
   const nextDept = nextUrl.searchParams.get("dept") || "all";
   const nextAssignee = nextUrl.searchParams.get("assignee") || "all";
+  const nextSort = nextUrl.searchParams.get("sort") || "newest";
+  const nextAge = nextUrl.searchParams.get("age") || "all";
   return (
     nextFilter === current.filter &&
     nextQuery === current.q &&
     nextPage === current.page &&
     nextPriority === current.priority &&
     nextDept === current.dept &&
-    nextAssignee === current.assignee
+    nextAssignee === current.assignee &&
+    nextSort === (current.sort ?? "newest") &&
+    nextAge === (current.age ?? "all")
   );
 }
 
@@ -66,39 +70,27 @@ export function TicketsTableSkeleton() {
 }
 
 export function TicketsTableShell({
-  filter,
-  query,
-  requestedPage,
-  priority,
-  dept,
-  assignee,
-  showAssigneeFilter,
+  current,
+  assignees,
   departments,
   workspaceSlug,
   children,
 }: {
-  filter: string;
-  query: string;
-  requestedPage: number;
-  priority: string;
-  dept: string;
-  assignee: string;
-  showAssigneeFilter: boolean;
+  current: TicketRouteState;
+  // Left out for requesters, who cannot filter by assignee.
+  assignees?: { id: string; name: string }[];
   departments: { id: string; name: string }[];
   workspaceSlug?: string;
   children: React.ReactNode;
 }) {
   const router = useRouter();
   const [tableLoading, setTableLoading] = React.useState(false);
+  const { filter, q: query, priority, dept, assignee, sort = "newest", age = "all" } = current;
   const [optimisticFilter, setOptimisticFilter] = React.useState(filter);
-  const current = React.useMemo<TicketRouteState>(
-    () => ({ filter, q: query, page: requestedPage, priority, dept, assignee }),
-    [filter, query, requestedPage, priority, dept, assignee]
-  );
 
   // Clear the skeleton the moment new route state arrives from the server. Done
   // during render (not in an effect) so it happens in one pass.
-  const routeKey = `${filter} ${query} ${requestedPage} ${priority} ${dept} ${assignee}`;
+  const routeKey = JSON.stringify(current);
   const [seenRouteKey, setSeenRouteKey] = React.useState(routeKey);
   if (routeKey !== seenRouteKey) {
     setSeenRouteKey(routeKey);
@@ -138,7 +130,7 @@ export function TicketsTableShell({
 
   return (
     <div aria-busy={tableLoading ? true : undefined}>
-      <div className="filter-bar" style={{ justifyContent: "space-between", marginBottom: 18 }}>
+      <div className="filter-bar" style={{ justifyContent: "space-between", marginBottom: 10 }}>
         <div className="seg-filter">
           {[
             ["all", "All"],
@@ -159,45 +151,86 @@ export function TicketsTableShell({
           })}
         </div>
 
-        <div className="cluster wrap w-full sm:w-auto" style={{ gap: 10, justifyContent: "flex-end" }}>
-          <TicketSearch query={query} onNavigate={handleSearchNavigate} />
+        <TicketSearch query={query} onNavigate={handleSearchNavigate} />
+      </div>
+
+      {/* The menus get their own row, so they line up instead of wrapping around the
+          tabs and search. */}
+      <div className="filter-bar" style={{ gap: 10, marginBottom: 18 }}>
+        {/* Any status, including the groups in the tabs beside it. */}
+        <select
+          className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
+          aria-label="Filter by status"
+          value={filter}
+          onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { filter: event.target.value, page: 1 }))}
+        >
+          <option value="all">All statuses</option>
+          <option value="active">All active</option>
+          <option value="resolved">Resolved or closed</option>
+          {ticketStatuses.map((status) => (
+            <option key={status} value={status === "resolved" ? "resolved-only" : status}>{sentenceCase(status)}</option>
+          ))}
+        </select>
+        <select
+          className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
+          aria-label="Filter by priority"
+          value={priority}
+          onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { priority: event.target.value, page: 1 }))}
+        >
+          <option value="all">All priorities</option>
+          <option value="urgent">High or critical</option>
+          {priorities.map((p) => (
+            <option key={p} value={p}>{sentenceCase(p)}</option>
+          ))}
+        </select>
+        <select
+          className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
+          aria-label="Filter by department"
+          value={dept}
+          onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { dept: event.target.value, page: 1 }))}
+        >
+          <option value="all">All departments</option>
+          {departments.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name}
+            </option>
+          ))}
+        </select>
+        {assignees ? (
           <select
             className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
-            value={priority}
-            onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { priority: event.target.value, page: 1 }))}
+            aria-label="Filter by assignee"
+            value={assignee}
+            onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { assignee: event.target.value, page: 1 }))}
           >
-            <option value="all">All priorities</option>
-            {PRIORITIES.map((p) => (
-              <option key={p} value={p}>
-                {p.charAt(0).toUpperCase() + p.slice(1)}
-              </option>
+            <option value="all">All assignees</option>
+            <option value="me">Assigned to me</option>
+            <option value="unassigned">Unassigned</option>
+            {assignees.map((member) => (
+              <option key={member.id} value={member.id}>{member.name}</option>
             ))}
           </select>
-          <select
-            className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
-            value={dept}
-            onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { dept: event.target.value, page: 1 }))}
-          >
-            <option value="all">All departments</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-          {showAssigneeFilter ? (
-            <select
-              className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
-              aria-label="Filter by assignee"
-              value={assignee}
-              onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { assignee: event.target.value, page: 1 }))}
-            >
-              <option value="all">All assignees</option>
-              <option value="me">Assigned to me</option>
-              <option value="unassigned">Unassigned</option>
-            </select>
-          ) : null}
-        </div>
+        ) : null}
+        <select
+          className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
+          aria-label="Filter by age"
+          value={age}
+          onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { age: event.target.value, page: 1 }))}
+        >
+          <option value="all">Any age</option>
+          <option value="aging">Over {AGING_TICKET_DAYS} days old</option>
+        </select>
+        <select
+          className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
+          aria-label="Sort tickets"
+          value={sort}
+          onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { sort: event.target.value, page: 1 }))}
+        >
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+          <option value="updated">Recently updated</option>
+          <option value="priority">Most urgent first</option>
+        </select>
       </div>
 
       <div className={cn(tableLoading && "opacity-60")}>{tableLoading ? <TicketsTableSkeleton /> : children}</div>

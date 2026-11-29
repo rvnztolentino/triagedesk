@@ -4,35 +4,38 @@ import { ArrowLeft, ArrowRight, Building2, Ticket, UserCheck } from "lucide-reac
 import { requireWorkspaceContext } from "@/lib/auth";
 import { formatDate, sentenceCase } from "@/lib/format";
 import { priorityHue } from "@/lib/hues";
-import { listDepartments, listTickets } from "@/lib/store";
+import {
+  globalSearchQuerySchema,
+  priorities,
+  ticketSorts,
+  ticketStatuses,
+  type TicketListFilter,
+  type TicketSort,
+} from "@/lib/schema";
+import { firstValue, pageNumber, type SearchParam } from "@/lib/search-params";
+import { listDepartments, listTickets, TICKETS_PER_PAGE } from "@/lib/store";
 import { getRuntimeSetupStatus } from "@/lib/supabase";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
-import { ticketsHref } from "@/lib/ticket-links";
+import { ticketsHref, type TicketRouteState } from "@/lib/ticket-links";
 import { listTicketAssignees } from "@/lib/workspaces";
 import { TicketsTableShell, TicketsTableSkeleton } from "./tickets-table-shell";
 
 export const dynamic = "force-dynamic";
 
-const TICKETS_PER_PAGE = 10;
-
-interface TicketParams {
-  filter?: string;
-  q?: string;
-  page?: string;
-  priority?: string;
-  dept?: string;
-  assignee?: string;
+export interface TicketParams {
+  filter?: SearchParam;
+  q?: SearchParam;
+  page?: SearchParam;
+  priority?: SearchParam;
+  dept?: SearchParam;
+  assignee?: SearchParam;
+  sort?: SearchParam;
+  age?: SearchParam;
 }
 
-const ASSIGNEE_FILTERS = ["all", "me", "unassigned"];
-
-function normalizeSearch(value: string | undefined) {
-  return (value ?? "").trim();
-}
-
-function pageNumber(value: string | undefined) {
-  const page = Number(value);
-  return Number.isFinite(page) && page > 0 ? Math.floor(page) : 1;
+// Anything the URL offers that is not a real choice falls back to the default.
+function oneOf<T extends string>(value: SearchParam, options: readonly T[], fallback: T): T {
+  return options.find((option) => option === firstValue(value)) ?? fallback;
 }
 
 function capitalize(value: string) {
@@ -40,12 +43,7 @@ function capitalize(value: string) {
 }
 
 async function TicketTable({
-  filter,
-  query,
-  requestedPage,
-  priority,
-  dept,
-  assignee,
+  current,
   deptNames,
   assigneeNames,
   isAdmin,
@@ -53,12 +51,7 @@ async function TicketTable({
   workspaceId,
   workspaceSlug,
 }: {
-  filter: string;
-  query: string;
-  requestedPage: number;
-  priority: string;
-  dept: string;
-  assignee: string;
+  current: TicketRouteState;
   deptNames: Record<string, string>;
   assigneeNames: Record<string, string>;
   isAdmin: boolean;
@@ -66,34 +59,35 @@ async function TicketTable({
   workspaceId: string;
   workspaceSlug?: string;
 }) {
-  const tickets = await listTickets(filter, isAdmin ? undefined : userId, workspaceId);
-  const normalizedQuery = query.toLowerCase();
-  const filteredTickets = tickets
-    .filter((ticket) => priority === "all" || ticket.priority === priority)
-    .filter((ticket) => dept === "all" || ticket.department === dept)
-    // An assignee who is no longer an admin here has no name, and counts as unassigned.
-    .filter((ticket) => {
-      const assigneeId = ticket.assigneeUserId && assigneeNames[ticket.assigneeUserId] ? ticket.assigneeUserId : undefined;
-      if (assignee === "me") return assigneeId === userId;
-      if (assignee === "unassigned") return !assigneeId;
-      return true;
-    })
-    .filter((ticket) =>
-      !normalizedQuery
-        ? true
-        : [ticket.id, ticket.title, ticket.description, ticket.location, ticket.status, ticket.department, ticket.priority]
-            .join(" ")
-            .toLowerCase()
-            .includes(normalizedQuery)
-    );
-  const totalPages = Math.max(1, Math.ceil(filteredTickets.length / TICKETS_PER_PAGE));
-  const currentPage = Math.min(requestedPage, totalPages);
+  const { filter, q: query, priority, dept, assignee, sort, age } = current;
+  const search = query ? globalSearchQuerySchema.safeParse(query) : undefined;
+  const searchInvalid = search !== undefined && !search.success;
+  const { items: visibleTickets, total, page: currentPage } = searchInvalid
+    ? { items: [], total: 0, page: 1 }
+    : await listTickets(
+        {
+          status: filter === "all" ? undefined : (filter as TicketListFilter["status"]),
+          priority: priority === "all" ? undefined : (priority as TicketListFilter["priority"]),
+          department: dept === "all" ? undefined : dept,
+          // TicketListView has already limited this to "me", "unassigned", or a current
+          // admin's id. An assignee who is no longer an admin here counts as unassigned.
+          assignee:
+            assignee === "all" ? undefined
+            : assignee === "unassigned" ? { noneOf: Object.keys(assigneeNames) }
+            : { id: assignee === "me" ? userId : assignee },
+          aging: age === "aging",
+          term: search?.data,
+          sort: (sort ?? "newest") as TicketSort,
+          page: current.page,
+          requesterUserId: isAdmin ? undefined : userId,
+        },
+        workspaceId,
+      );
+  const totalPages = Math.max(1, Math.ceil(total / TICKETS_PER_PAGE));
   const pageStart = (currentPage - 1) * TICKETS_PER_PAGE;
-  const visibleTickets = filteredTickets.slice(pageStart, pageStart + TICKETS_PER_PAGE);
   const setup = getRuntimeSetupStatus();
   const isSetupRequired = setup.missing.length > 0;
-  const hasFilters = query.length > 0 || priority !== "all" || dept !== "all" || assignee !== "all" || filter !== "all";
-  const current = { filter, q: query, page: currentPage, priority, dept, assignee };
+  const hasFilters = query.length > 0 || priority !== "all" || dept !== "all" || assignee !== "all" || filter !== "all" || age !== "all";
 
   return (
     <>
@@ -104,11 +98,13 @@ async function TicketTable({
               <Ticket size={22} />
             </div>
             <div style={{ fontWeight: 600, color: "var(--fg)" }}>
-              {isSetupRequired ? "Setup required" : hasFilters ? "No tickets match" : "No tickets found"}
+              {isSetupRequired ? "Setup required" : searchInvalid ? "Search is too short or too long" : hasFilters ? "No tickets match" : "No tickets found"}
             </div>
             <div style={{ maxWidth: "40ch", fontSize: 13.5 }}>
               {isSetupRequired
                 ? "Database and AI triage configuration must be completed."
+                : searchInvalid
+                  ? "Use between 2 and 200 characters, including at least 2 letters or numbers."
                 : hasFilters
                   ? "Try clearing filters or a different search."
                   : isAdmin
@@ -160,7 +156,7 @@ async function TicketTable({
       {totalPages > 1 ? (
         <div className="between wrap" style={{ marginTop: 6, gap: 12 }}>
           <span className="faint tabular-nums" style={{ fontSize: 12.5 }}>
-            Showing {pageStart + 1}-{Math.min(pageStart + visibleTickets.length, filteredTickets.length)} of {filteredTickets.length}
+            Showing {pageStart + 1}-{pageStart + visibleTickets.length} of {total}
           </span>
           <div className="cluster" style={{ gap: 8 }}>
             <Link
@@ -192,19 +188,23 @@ async function TicketTable({
 export async function TicketListView({ searchParams, workspaceSlug }: { searchParams: Promise<TicketParams>; workspaceSlug?: string }) {
   const { user, workspace, membership } = await requireWorkspaceContext(workspaceSlug);
   const params = await searchParams;
-  const filter = params.filter || "all";
-  const query = normalizeSearch(params.q);
-  const requestedPage = pageNumber(params.page);
-  const priority = params.priority || "all";
-  const dept = params.dept || "all";
   const isAdmin = membership.role === "admin" || membership.role === "owner";
-  // Requesters only see their own tickets, so the assignee filter is admin-only.
-  const assignee = isAdmin && ASSIGNEE_FILTERS.includes(params.assignee ?? "") ? params.assignee! : "all";
   const [departments, assignees] = await Promise.all([
     listDepartments(workspace.id),
     listTicketAssignees(workspace.id, user.id),
   ]);
   const assigneeNames = Object.fromEntries(assignees.map((member) => [member.id, member.name]));
+  const current: TicketRouteState = {
+    filter: oneOf(params.filter, ["all", "active", "resolved", "resolved-only", ...ticketStatuses], "all"),
+    q: firstValue(params.q).trim(),
+    page: pageNumber(params.page),
+    priority: oneOf(params.priority, ["all", "urgent", ...priorities], "all"),
+    dept: oneOf(params.dept, ["all", ...departments.map((department) => department.id)], "all"),
+    // Requesters only see their own tickets, so the assignee filter is admin-only.
+    assignee: isAdmin ? oneOf(params.assignee, ["all", "me", "unassigned", ...Object.keys(assigneeNames)], "all") : "all",
+    sort: oneOf(params.sort, ticketSorts, "newest"),
+    age: oneOf(params.age, ["all", "aging"], "all"),
+  };
   const deptOptions = departments.map((d) => ({ id: d.id, name: d.name }));
   const deptNames = Object.fromEntries(deptOptions.map((d) => [d.id, d.name]));
 
@@ -220,24 +220,15 @@ export async function TicketListView({ searchParams, workspaceSlug }: { searchPa
       </div>
 
       <TicketsTableShell
-        filter={filter}
-        query={query}
-        requestedPage={requestedPage}
-        priority={priority}
-        dept={dept}
-        assignee={assignee}
-        showAssigneeFilter={isAdmin}
+        current={current}
+        // "Me" is already its own choice.
+        assignees={isAdmin ? assignees.filter((member) => member.id !== user.id) : undefined}
         departments={deptOptions}
         workspaceSlug={workspaceSlug}
       >
-        <Suspense key={`${filter}:${query}:${requestedPage}:${priority}:${dept}:${assignee}`} fallback={<TicketsTableSkeleton />}>
+        <Suspense key={JSON.stringify(current)} fallback={<TicketsTableSkeleton />}>
           <TicketTable
-            filter={filter}
-            query={query}
-            requestedPage={requestedPage}
-            priority={priority}
-            dept={dept}
-            assignee={assignee}
+            current={current}
             deptNames={deptNames}
             assigneeNames={assigneeNames}
             isAdmin={isAdmin}

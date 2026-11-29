@@ -6,19 +6,22 @@ import {
   Building2,
   CheckCircle2,
   ChevronRight,
-  Clock,
   History,
   Inbox,
   Plus,
   Ticket,
   UserCheck,
+  UserX,
   type LucideIcon,
 } from "lucide-react";
 import { requireWorkspaceAdminContext } from "@/lib/auth";
 import { sentenceCase } from "@/lib/format";
 import { priorityHue, type Hue } from "@/lib/hues";
 import { getDashboardData, listDepartments } from "@/lib/store";
+import { AGING_TICKET_DAYS } from "@/lib/schema";
+import { ticketListHref } from "@/lib/ticket-links";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
+import { listTicketAssignees } from "@/lib/workspaces";
 
 function setupRequirementLabel(value: string) {
   const labels: Record<string, string> = {
@@ -139,11 +142,19 @@ function QuickLink({ href, icon: Icon, label, badge }: { href: string; icon: Luc
 }
 
 export async function DashboardView({ workspaceSlug }: { workspaceSlug?: string } = {}) {
-  const { workspace } = await requireWorkspaceAdminContext(workspaceSlug);
+  const { workspace, user } = await requireWorkspaceAdminContext(workspaceSlug);
   const href = (path: string) => scopedWorkspaceHref(workspaceSlug, path);
   // Departments resolve display names ("IT", not "It"); fetched alongside the
   // dashboard so the page waits on the slower of the two, not both in turn.
-  const [data, departments] = await Promise.all([getDashboardData(workspace.id), listDepartments(workspace.id)]);
+  const [data, departments] = await Promise.all([
+    getDashboardData(workspace.id, {
+      userId: user.id,
+      assigneeIds: listTicketAssignees(workspace.id, user.id).then((assignees) => assignees.map((member) => member.id)),
+    }),
+    listDepartments(workspace.id),
+  ]);
+  // Each ticket card opens exactly the tickets it counts. They are all active ones.
+  const list = (filters: Parameters<typeof ticketListHref>[1]) => ticketListHref(workspaceSlug, { filter: "active", ...filters });
   const departmentName = (id: string) => departments.find((d) => d.id === id)?.name ?? sentenceCase(id);
   const { counts, recentActivity, featuredReview, priorityDistribution, departmentWorkload, resolutionTrend } = data;
   const featured = featuredReview;
@@ -157,12 +168,12 @@ export async function DashboardView({ workspaceSlug }: { workspaceSlug?: string 
   const metrics = [
     // Each hue matches the same meaning elsewhere: amber waits on someone,
     // red is urgent, blue is open work, violet is in someone's hands.
-    { label: "Pending triage", value: counts.newRequests, icon: Inbox, to: "/review", hue: "warn" },
-    { label: "Open tickets", value: counts.openTickets, icon: Ticket, to: "/tickets", hue: "info" },
-    { label: "High priority", value: counts.highPriority, icon: AlertTriangle, to: "/tickets", hue: "warn" },
-    { label: "SLA risk", value: counts.slaRisk, icon: Clock, to: "/tickets", hue: "danger" },
-    { label: "Aging", value: counts.agingTickets, icon: History, to: "/tickets", hue: "neutral" },
-    { label: "Assigned", value: counts.assigned, icon: UserCheck, to: "/tickets", hue: "active" },
+    { label: "Pending triage", value: counts.newRequests, icon: Inbox, to: href("/review"), hue: "warn" },
+    { label: "Open tickets", value: counts.openTickets, icon: Ticket, to: list({}), hue: "info" },
+    { label: "High or critical", value: counts.urgent, icon: AlertTriangle, to: list({ priority: "urgent", sort: "priority" }), hue: "danger" },
+    { label: "Unassigned", value: counts.unassigned, icon: UserX, to: list({ assignee: "unassigned", sort: "priority" }), hue: "warn" },
+    { label: `Over ${AGING_TICKET_DAYS} days old`, value: counts.aging, icon: History, to: list({ age: "aging", sort: "oldest" }), hue: "neutral" },
+    { label: "Assigned to me", value: counts.assignedToViewer, icon: UserCheck, to: list({ assignee: "me", sort: "priority" }), hue: "active" },
   ] as const satisfies readonly { label?: string; title?: string; hue: Hue; [key: string]: unknown }[];
 
   const workflow = [
@@ -204,7 +215,7 @@ export async function DashboardView({ workspaceSlug }: { workspaceSlug?: string 
         {metrics.map((m) => {
           const Icon = m.icon;
           return (
-            <Link key={m.label} href={href(m.to)} className="card card-hover metric">
+            <Link key={m.label} href={m.to} className="card card-hover metric">
               {/* Value first so every number sits on the same line across the
                   row, however the label wraps beneath it. */}
               <div className="metric-value">{m.value}</div>

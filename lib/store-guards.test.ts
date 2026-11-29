@@ -8,18 +8,24 @@ const OTHER_REQUESTER_ID = "33333333-3333-4333-8333-333333333333";
 type Row = Record<string, unknown>;
 
 // One entry per database round trip, whether a table query or an RPC.
-const roundTrips: { target: string; op: string; payload?: unknown; filters: Row; inFilters?: Record<string, unknown[]>; columns?: string; range?: [number, number] }[] = [];
+const roundTrips: { target: string; op: string; payload?: unknown; filters: Row; inFilters?: Record<string, unknown[]>; columns?: string; range?: [number, number]; or?: string[]; order?: string[] }[] = [];
 let tables: Record<string, Row[]>;
 // Makes the next writes to a table fail, for the partial-failure paths.
 let failingInserts: Set<string>;
+let failingDeletes: Record<string, { code: string; message: string }>;
+// The most rows the API returns at once, whatever a query asks for.
+let apiRowLimit: number;
 // Runs just before an update is applied, to stand in for a competing save.
 let beforeUpdate: ((table: string) => void) | undefined;
 
 function from(table: string) {
   const inFilters: Record<string, unknown[]> = {};
-  const trip = { target: table, op: "select", payload: undefined as unknown, filters: {} as Row, inFilters, columns: undefined as string | undefined, range: undefined as [number, number] | undefined };
+  const trip = { target: table, op: "select", payload: undefined as unknown, filters: {} as Row, inFilters, columns: undefined as string | undefined, range: undefined as [number, number] | undefined, or: undefined as string[] | undefined, order: undefined as string[] | undefined };
   let single = false;
   let head = false;
+  let limit: number | undefined;
+  // Filters beyond eq() and in(), each applied for real.
+  const tests: ((row: Row) => boolean)[] = [];
 
   const run = () => {
     roundTrips.push(trip);
@@ -28,7 +34,8 @@ function from(table: string) {
     const rows = (tables[table] ?? []).filter(
       (row) =>
         Object.entries(trip.filters).every(([column, value]) => !(column in row) || row[column] === value) &&
-        Object.entries(inFilters).every(([column, values]) => !(column in row) || values.includes(row[column])),
+        Object.entries(inFilters).every(([column, values]) => !(column in row) || values.includes(row[column])) &&
+        tests.every((test) => test(row)),
     );
     if (head) return { data: null, count: rows.length, error: null };
     if (trip.op === "update") {
@@ -41,6 +48,12 @@ function from(table: string) {
       if (start > 0 && start >= rows.length) return { data: null, count: null, error: { code: "PGRST103", message: "Requested range not satisfiable" } };
       return { data: rows.slice(start, end + 1), count: rows.length, error: null };
     }
+    if (trip.op === "delete" && failingDeletes[table]) return { data: null, error: failingDeletes[table] };
+    if (limit !== undefined && !single) {
+      // Batches are read in id order, and the API may return fewer rows than asked for.
+      const ordered = tests.length > 0 ? [...rows].sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1)) : rows;
+      return { data: ordered.slice(0, Math.min(limit, apiRowLimit)), count: rows.length, error: null };
+    }
     return { data: single ? rows[0] ?? null : rows, error: null };
   };
 
@@ -50,14 +63,35 @@ function from(table: string) {
       if (options?.head) head = true;
       return chain;
     },
-    order: () => chain,
-    limit: () => chain,
+    order: (column: string, options?: { ascending?: boolean }) => {
+      trip.order = [...(trip.order ?? []), `${column}:${options?.ascending === false ? "desc" : "asc"}`];
+      return chain;
+    },
+    limit: (count: number) => {
+      limit = count;
+      return chain;
+    },
+    gt: (column: string, value: string) => {
+      tests.push((row) => String(row[column]) > value);
+      return chain;
+    },
+    lt: (column: string, value: string) => {
+      tests.push((row) => String(row[column]) < value);
+      return chain;
+    },
     range: (start: number, end: number) => {
       trip.range = [start, end];
       return chain;
     },
     not: () => chain,
-    or: () => chain,
+    or: (expression: string) => {
+      trip.or = [...(trip.or ?? []), expression];
+      const notIn = expression.match(/^assignee_user_id\.is\.null,assignee_user_id\.not\.in\.\((.*)\)$/);
+      const since = expression.match(/^resolved_at\.gte\."(.+?)",and\(resolved_at\.is\.null,closed_at\.gte\."\1"\)$/);
+      if (notIn) tests.push((row) => !row.assignee_user_id || !notIn[1].split(",").includes(String(row.assignee_user_id)));
+      if (since) tests.push((row) => String((row.resolved_at ?? row.closed_at) || "") >= since[1]);
+      return chain;
+    },
     eq: (column: string, value: unknown) => {
       trip.filters[column] = value;
       return chain;
@@ -179,6 +213,8 @@ const ticketUpdate = { ticketId: "TRG-1", expectedUpdatedAt: "2026-06-01T09:00:0
 beforeEach(() => {
   roundTrips.length = 0;
   failingInserts = new Set();
+  failingDeletes = {};
+  apiRowLimit = 1000;
   beforeUpdate = undefined;
   postedMessage = [];
   client.rpc.mockClear();
@@ -247,7 +283,7 @@ describe("store query budgets", () => {
     expect(second.triage.title).toBe("Leak near the lobby");
   });
 
-  it("reads tickets once for the dashboard and counts the queue instead of loading it", async () => {
+  it("counts for the dashboard without loading finished tickets or the queue", async () => {
     tables.requests = [request("REQ-1"), request("REQ-2", { status: "approved" })];
     tables.ai_triage_results = [triage("TRI-1", "REQ-1")];
     tables.tickets = [ticket("TRG-1"), ticket("TRG-2")];
@@ -257,9 +293,14 @@ describe("store query budgets", () => {
 
     expect(data.counts.newRequests).toBe(1);
     expect(data.counts.openTickets).toBe(2);
-    expect(data.featuredReview?.similarTickets.map((similar) => similar.id)).toEqual(["TRG-1", "TRG-2"]);
-    expect(tripsTo("tickets")).toHaveLength(1);
-    expect(roundTrips).toHaveLength(6);
+    expect(data.featuredReview?.request.id).toBe("REQ-1");
+    // Active tickets, the last week's finished ones, and a count of the rest.
+    expect(tripsTo("tickets").map((trip) => trip.columns)).toEqual([
+      "id, priority, department, assignee_user_id, created_at",
+      "id, resolved_at, closed_at",
+      "id",
+    ]);
+    expect(roundTrips).toHaveLength(7);
   });
 
   it("looks up whether a workspace is a demo at most once across a submitted request", async () => {
@@ -279,6 +320,163 @@ describe("store query budgets", () => {
     // Four ids are allocated (request, two activity entries, triage result).
     expect(client.rpc).toHaveBeenCalledTimes(4);
     expect(tripsTo("workspaces").length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("large workspaces", () => {
+  it.each([1000, 400])("counts every active ticket when the API returns %i rows at a time", async (limit) => {
+    apiRowLimit = limit;
+    tables.tickets = Array.from({ length: 2345 }, (_, index) => ticket(`TRG-${index + 1}`, { priority: index % 5 === 0 ? "high" : "low" }));
+    const { getDashboardData } = await import("./store");
+
+    const data = await getDashboardData(WORKSPACE_ID);
+    expect(data.counts.openTickets).toBe(2345);
+    expect(data.counts.urgent).toBe(469);
+    expect(data.priorityDistribution.reduce((sum, item) => sum + item.count, 0)).toBe(2345);
+  });
+
+  it("compares a request with a fixed number of recent tickets", async () => {
+    tables.requests = [request("REQ-1")];
+    tables.ai_triage_results = [triage("TRI-1", "REQ-1")];
+    tables.tickets = Array.from({ length: 800 }, (_, index) => ticket(`TRG-${index + 1}`));
+    const storeSource = readFileSync(new URL("./store.ts", import.meta.url), "utf8");
+    const { getRequestBundle } = await import("./store");
+
+    expect((await getRequestBundle("REQ-1", undefined, WORKSPACE_ID))?.similarTickets).toHaveLength(4);
+    expect(storeSource).toContain("const SIMILARITY_CANDIDATE_LIMIT = 500;");
+    expect(storeSource).toContain('.order("created_at", { ascending: false }).limit(SIMILARITY_CANDIDATE_LIMIT)');
+  });
+
+  it("counts a ticket on the day it was resolved, or closed if it never was", async () => {
+    const now = new Date().toISOString();
+    const old = "2020-01-01T00:00:00.000Z";
+    tables.tickets = [
+      ticket("TRG-1", { status: "resolved", resolved_at: now, closed_at: null }),
+      ticket("TRG-2", { status: "closed", resolved_at: null, closed_at: now }),
+      // Resolved long ago and only closed today.
+      ticket("TRG-3", { status: "closed", resolved_at: old, closed_at: now }),
+      ticket("TRG-4", { status: "closed", resolved_at: null, closed_at: old }),
+    ];
+    const { getDashboardData } = await import("./store");
+
+    const data = await getDashboardData(WORKSPACE_ID);
+    expect(data.resolutionTrend.map((day) => day.resolved)).toEqual([0, 0, 0, 0, 0, 0, 2]);
+    expect(data.counts).toMatchObject({ openTickets: 0, resolved: 4 });
+  });
+});
+
+describe("ticket list", () => {
+  const base = { sort: "newest" as const, page: 1 };
+  const FORMER_ADMIN_ID = "66666666-6666-4666-8666-666666666666";
+
+  // A card that says 3 and opens a list of 5 is worse than no card.
+  it("lists exactly the tickets each dashboard card counts", async () => {
+    const recent = new Date().toISOString();
+    const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+    tables.tickets = [
+      ticket("TRG-1", { priority: "critical", created_at: recent, assignee_user_id: admin.id }),
+      ticket("TRG-2", { priority: "high", created_at: old, status: "in-progress" }),
+      ticket("TRG-3", { priority: "low", created_at: old, status: "new", assignee_user_id: OTHER_REQUESTER_ID }),
+      // Held by someone who can no longer be assigned tickets.
+      ticket("TRG-4", { priority: "medium", created_at: recent, assignee_user_id: FORMER_ADMIN_ID }),
+      // Finished, so no card counts it, whatever else matches.
+      ticket("TRG-5", { priority: "critical", created_at: old, status: "closed", assignee_user_id: admin.id }),
+      ticket("TRG-6", { priority: "high", created_at: old, status: "resolved" }),
+    ];
+    const assigneeIds = [admin.id, OTHER_REQUESTER_ID];
+    const { getDashboardData, listTickets } = await import("./store");
+
+    const { counts } = await getDashboardData(WORKSPACE_ID, { userId: admin.id, assigneeIds: Promise.resolve(assigneeIds) });
+    const listed = async (filter: object) => (await listTickets({ ...base, status: "active", ...filter }, WORKSPACE_ID)).total;
+
+    expect(counts).toMatchObject({ openTickets: 4, urgent: 2, unassigned: 2, aging: 2, assignedToViewer: 1, resolved: 2 });
+    expect({
+      openTickets: await listed({}),
+      urgent: await listed({ priority: "urgent" }),
+      unassigned: await listed({ assignee: { noneOf: assigneeIds } }),
+      aging: await listed({ aging: true }),
+      assignedToViewer: await listed({ assignee: { id: admin.id } }),
+    }).toEqual({ openTickets: 4, urgent: 2, unassigned: 2, aging: 2, assignedToViewer: 1 });
+  });
+
+  it("treats every ticket as unassigned when nobody can be assigned", async () => {
+    tables.tickets = [ticket("TRG-1"), ticket("TRG-2", { assignee_user_id: FORMER_ADMIN_ID })];
+    const { getDashboardData, listTickets } = await import("./store");
+
+    expect((await getDashboardData(WORKSPACE_ID)).counts.unassigned).toBe(2);
+    expect((await listTickets({ ...base, assignee: { noneOf: [] } }, WORKSPACE_ID)).total).toBe(2);
+  });
+
+  it("separates one status from the group that shares its name", async () => {
+    tables.tickets = [ticket("TRG-1", { status: "resolved" }), ticket("TRG-2", { status: "closed" })];
+    const { listTickets } = await import("./store");
+
+    expect((await listTickets({ ...base, status: "resolved" }, WORKSPACE_ID)).total).toBe(2);
+    expect((await listTickets({ ...base, status: "resolved-only" }, WORKSPACE_ID)).items.map((item) => item.id)).toEqual(["TRG-1"]);
+  });
+
+  it("reads one page in one query, limited to the requester, and recovers from a page past the end", async () => {
+    tables.tickets = [...Array.from({ length: 25 }, (_, index) => ticket(`TRG-${index + 1}`)), ticket("TRG-99", { requester_user_id: OTHER_REQUESTER_ID })];
+    const { listTickets } = await import("./store");
+
+    const second = await listTickets({ ...base, page: 2, requesterUserId: REQUESTER_ID }, WORKSPACE_ID);
+    expect([second.items.length, second.total, second.page]).toEqual([10, 25, 2]);
+    expect(roundTrips).toHaveLength(1);
+    expect(roundTrips[0]).toMatchObject({ range: [10, 19], filters: { workspace_id: WORKSPACE_ID, requester_user_id: REQUESTER_ID } });
+
+    expect(await listTickets({ ...base, page: 50 }, WORKSPACE_ID)).toMatchObject({ page: 1, total: 26 });
+  });
+
+  it.each([
+    ["newest", ["created_at:desc", "id:desc"]],
+    ["oldest", ["created_at:asc", "id:desc"]],
+    ["updated", ["updated_at:desc", "id:desc"]],
+    ["priority", ["priority_rank:desc", "created_at:asc", "id:desc"]],
+  ] as const)("sorts by %s in the database", async (sort, order) => {
+    const { listTickets } = await import("./store");
+    await listTickets({ ...base, sort }, WORKSPACE_ID);
+    expect(roundTrips[0].order).toEqual(order);
+  });
+
+  it("keeps a search and the unassigned filter as separate conditions", async () => {
+    const { listTickets } = await import("./store");
+    await listTickets({ ...base, term: "projector", assignee: { noneOf: [admin.id] } }, WORKSPACE_ID);
+
+    expect(roundTrips[0].or).toEqual([
+      `assignee_user_id.is.null,assignee_user_id.not.in.(${admin.id})`,
+      'id.ilike."%projector%",title.ilike."%projector%",description.ilike."%projector%",location.ilike."%projector%"',
+    ]);
+  });
+
+  // Assignee ids go into a database filter, so nothing from the URL may reach it unchecked.
+  it("accepts only known filter values from the URL", () => {
+    const pageSource = readFileSync(new URL("../app/tickets/page.tsx", import.meta.url), "utf8");
+    expect(pageSource).toContain('isAdmin ? oneOf(params.assignee, ["all", "me", "unassigned", ...Object.keys(assigneeNames)], "all") : "all"');
+    expect(pageSource).toContain("globalSearchQuerySchema.safeParse(query)");
+    expect(pageSource).toContain("requesterUserId: isAdmin ? undefined : userId,");
+    for (const name of ["filter", "priority", "dept", "sort", "age"]) expect(pageSource).toContain(`oneOf(params.${name},`);
+  });
+});
+
+describe("deleting a department", () => {
+  const input = { workspaceId: WORKSPACE_ID, id: "labs" };
+
+  it("explains when tickets or triage results still use it", async () => {
+    failingDeletes.departments = { code: "23503", message: 'update or delete on table "departments" violates foreign key constraint' };
+    const { deleteWorkspaceDepartment } = await import("./store");
+    const { PublicError } = await import("./errors");
+
+    const error = await deleteWorkspaceDepartment(input, "admin").catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PublicError);
+    expect((error as Error).message).toBe("This department can't be deleted because existing tickets or triage results use it.");
+  });
+
+  it("does not show any other database error to the admin", async () => {
+    failingDeletes.departments = { code: "57014", message: "canceling statement due to statement timeout" };
+    const { deleteWorkspaceDepartment } = await import("./store");
+    const { PublicError } = await import("./errors");
+
+    expect(await deleteWorkspaceDepartment(input, "admin").catch((caught: unknown) => caught)).not.toBeInstanceOf(PublicError);
   });
 });
 

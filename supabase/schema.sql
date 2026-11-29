@@ -215,6 +215,11 @@ alter table tickets add column if not exists requester_user_id uuid references u
 -- The admin or owner working the ticket. Null means unassigned. The app clears it
 -- when the assignee leaves the workspace, is removed, or is demoted to requester.
 alter table tickets add column if not exists assignee_user_id uuid references user_profiles(id) on delete set null;
+-- Priority as a number, so the database can sort by urgency. As text it sorts
+-- alphabetically, which puts low above medium. Postgres keeps it in step with priority.
+alter table tickets add column if not exists priority_rank smallint
+  generated always as (case priority when 'critical' then 4 when 'high' then 3 when 'medium' then 2 else 1 end) stored;
+
 -- Why a request was rejected. The requester can read it. Empty for any other status
 -- and for requests rejected before this column existed.
 alter table requests add column if not exists decision_note text not null default '';
@@ -359,6 +364,7 @@ create unique index if not exists tickets_workspace_id_id_idx on tickets (worksp
 -- from concurrent approvals (TOCTOU on the read-then-insert in approveRequest).
 create unique index if not exists tickets_workspace_request_unique_idx on tickets (workspace_id, request_id) where request_id is not null;
 create index if not exists tickets_workspace_status_created_at_idx on tickets (workspace_id, status, created_at desc);
+create index if not exists tickets_workspace_priority_rank_idx on tickets (workspace_id, priority_rank desc, created_at);
 create index if not exists tickets_requester_created_at_idx on tickets (requester_user_id, created_at desc);
 create index if not exists ai_triage_results_workspace_request_created_at_idx on ai_triage_results (workspace_id, request_id, created_at desc);
 create index if not exists ticket_activity_ticket_created_at_idx on ticket_activity (ticket_id, created_at desc);

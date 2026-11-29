@@ -3,29 +3,17 @@ import { ArrowLeft, ArrowRight, ClipboardList, MapPin, Search, Ticket } from "lu
 import { requireWorkspaceContext } from "@/lib/auth";
 import { formatDate, sentenceCase } from "@/lib/format";
 import { globalSearchQuerySchema, requestStatuses, requestStatusSchema, type RequestListItem } from "@/lib/schema";
+import { firstValue, pageNumber, type SearchParam } from "@/lib/search-params";
 import { listRequests, REQUESTS_PER_PAGE } from "@/lib/store";
 import { getRuntimeSetupStatus } from "@/lib/supabase";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
 
 export const dynamic = "force-dynamic";
 
-// Far past any real page, and small enough to stay a valid database offset.
-const MAX_PAGE = 10_000;
-
 export interface RequestListParams {
-  status?: string | string[];
-  q?: string | string[];
-  page?: string | string[];
-}
-
-// A repeated query parameter arrives as an array. Only the first value is used.
-function firstValue(value: string | string[] | undefined) {
-  return (Array.isArray(value) ? value[0] : value) ?? "";
-}
-
-function pageNumber(value: string) {
-  const page = Math.floor(Number(value));
-  return page >= 1 ? Math.min(page, MAX_PAGE) : 1;
+  status?: SearchParam;
+  q?: SearchParam;
+  page?: SearchParam;
 }
 
 function RequestRow({ item, isAdmin }: { item: RequestListItem; isAdmin: boolean }) {
@@ -69,7 +57,7 @@ export async function RequestListView({ searchParams, workspaceSlug }: { searchP
   const { items, total, page } = search && !search.success
     ? { items: [], total: 0, page: 1 }
     : await listRequests(
-        { status, term: search?.data, page: pageNumber(firstValue(params.page)), requesterUserId: isAdmin ? undefined : user.id },
+        { status, term: search?.data, page: pageNumber(params.page), requesterUserId: isAdmin ? undefined : user.id },
         workspace.id,
       );
 
