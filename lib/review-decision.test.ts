@@ -139,6 +139,13 @@ describe("honest triage labels", () => {
     expect(source("../app/actions.ts")).toContain("await runTriage({ ...input, departments })");
   });
 
+  // Request text goes to Groq, so a promise never to share data was false.
+  it("says on the sign-in and sign-up pages where request text goes", () => {
+    const authLayout = source("../components/auth-layout.tsx");
+    expect(authLayout).toContain("Request text is sent to our AI provider for triage.");
+    expect(authLayout).not.toMatch(/never share/i);
+  });
+
   it("shows the urgency note on tickets and a date in the queue", () => {
     expect(ticketPageSource).toContain("{ticket.urgencyNote}");
     expect(source("../app/review/page.tsx")).toContain("{formatDate(request.createdAt)} · {relativeTime(request.createdAt)}");

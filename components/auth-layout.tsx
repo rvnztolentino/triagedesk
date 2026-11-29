@@ -47,7 +47,7 @@ export function AuthLayout({
 
           <div className="muted" style={{ fontSize: 12, marginTop: 22 }}>
             <LockKeyhole size={13} style={{ verticalAlign: "-2px", marginRight: 6, display: "inline" }} />
-            Secure sign-in. We never share your workspace data.
+            Secure sign-in. Request text is sent to our AI provider for triage.
           </div>
         </div>
 
