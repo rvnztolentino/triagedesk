@@ -205,7 +205,7 @@ const stepWindows: Record<string, { title: string; body: React.ReactNode }> = {
     body: (
       <>
         <div className="mb-2 flex items-center gap-2 text-xs text-accent-text">
-          <Sparkles className="h-3.5 w-3.5" /> Confidence <span className="tabular-nums font-semibold" style={{ color: "var(--done)" }}>91%</span>
+          <Sparkles className="h-3.5 w-3.5" /> AI suggestion
         </div>
         <div className="text-sm font-medium text-fg">AC leaking - Room 204</div>
         <div className="mt-2 flex flex-wrap gap-1.5">

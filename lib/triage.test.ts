@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildTriagePromptPayload, rulesTriage, runTriage } from "./triage";
+import { applySafetyFloor, buildTriagePromptPayload, mentionsHazard, rulesTriage, runTriage } from "./triage";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -10,7 +10,6 @@ const baseRequest = {
   location: "Building A, Room 304",
   contactName: "",
   urgencyNote: "",
-  similarTickets: [],
 };
 
 const validDraft = {
@@ -30,7 +29,6 @@ describe("rulesTriage", () => {
       location: "Building A, Room 304",
       contactName: "",
       urgencyNote: "",
-      similarTickets: [],
     });
 
     expect(result.source).toBe("rules");
@@ -45,7 +43,6 @@ describe("rulesTriage", () => {
       location: "East Gate",
       contactName: "Security Desk",
       urgencyNote: "Entrance is backed up.",
-      similarTickets: [],
     });
 
     expect(result.department).toBe("security");
@@ -58,7 +55,6 @@ describe("rulesTriage", () => {
       location: "Building A, Room F705",
       contactName: "",
       urgencyNote: "",
-      similarTickets: [],
     });
 
     expect(result.priority).toBe("high");
@@ -71,7 +67,6 @@ describe("rulesTriage", () => {
       location: "",
       contactName: "",
       urgencyNote: "",
-      similarTickets: [],
     });
 
     expect(result.priority).toBe("low");
@@ -108,7 +103,6 @@ describe("rulesTriage", () => {
       location: "Building A, Room F705",
       contactName: "",
       urgencyNote: "",
-      similarTickets: [],
     });
 
     expect(result.source).toBe("groq");
@@ -126,7 +120,6 @@ describe("rulesTriage", () => {
         location: "Building A, Room 304",
         contactName: "",
         urgencyNote: "",
-        similarTickets: [],
       })
     ).rejects.toThrow("AI triage is not configured");
   });
@@ -141,7 +134,6 @@ describe("rulesTriage", () => {
       location: "Building A, Room 304",
       contactName: "",
       urgencyNote: "",
-      similarTickets: [],
     });
 
     expect(result.source).toBe("rules");
@@ -149,7 +141,7 @@ describe("rulesTriage", () => {
     fetchMock.mockRestore();
   });
 
-  it("filters model-returned similar ticket ids to provided candidates", async () => {
+  it("drops any ticket ids the model returns, and sends it no tickets", async () => {
     vi.stubEnv("AI_PROVIDER", "groq");
     vi.stubEnv("GROQ_API_KEY", "test-key");
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -180,13 +172,12 @@ describe("rulesTriage", () => {
       location: "Building A, Room 304",
       contactName: "",
       urgencyNote: "",
-      similarTickets: [
-        { id: "TRG-1", title: "Leak", status: "open", priority: "high", department: "maintenance", reason: "same room" },
-      ],
     });
 
     expect(result.source).toBe("groq");
-    expect(result.similarTicketIds).toEqual(["TRG-1"]);
+    expect(result.similarTicketIds).toEqual([]);
+    const sent = String(fetchMock.mock.calls[0][1]?.body);
+    expect(sent).not.toMatch(/similarTicket|TRG-/);
     fetchMock.mockRestore();
   });
 
@@ -196,7 +187,6 @@ describe("rulesTriage", () => {
       location: "Building C, Room 89",
       contactName: "",
       urgencyNote: "",
-      similarTickets: [],
     });
 
     expect(result.department).toBe("security");
@@ -209,7 +199,6 @@ describe("rulesTriage", () => {
       location: "Building A, Pantry",
       contactName: "",
       urgencyNote: "",
-      similarTickets: [],
     });
 
     // "gas" must not match inside "gasket" and escalate this to critical.
@@ -297,18 +286,28 @@ describe("rulesTriage", () => {
       location: "Building A, Room 304",
       contactName: "Requester Name",
       urgencyNote: "B".repeat(600),
-      similarTickets: [
-        { id: "TRG-1", title: "First", status: "open", priority: "high", department: "maintenance", reason: "same room" },
-        { id: "TRG-2", title: "Second", status: "open", priority: "medium", department: "it", reason: "matching words" },
-        { id: "TRG-3", title: "Third", status: "closed", priority: "low", department: "admin", reason: "old match" },
-        { id: "TRG-4", title: "Fourth", status: "closed", priority: "low", department: "admin", reason: "should not be sent" },
-      ],
     });
 
     expect(payload.request.description.length).toBeLessThanOrEqual(1200);
     expect(payload.request.urgencyNote.length).toBeLessThanOrEqual(400);
-    expect("contactName" in payload.request).toBe(false);
-    expect(payload.similarTickets).toHaveLength(3);
-    expect(payload.similarTickets.map((ticket) => ticket.id)).toEqual(["TRG-1", "TRG-2", "TRG-3"]);
+    // The README tells people exactly what leaves the app.
+    expect(Object.keys(payload)).toEqual(["request"]);
+    expect(Object.keys(payload.request)).toEqual(["description", "location", "urgencyNote"]);
+  });
+
+  it("finds hazards in replies with the same rules as triage", () => {
+    expect(mentionsHazard("It's SPARKING now")).toBe(true);
+    expect(mentionsHazard("There is an exposed\n  wire by the sink")).toBe(true);
+    expect(mentionsHazard("Any update on the printer?")).toBe(false);
+    expect(mentionsHazard("It happens during rainfall")).toBe(false);
+  });
+
+  it("raises a reused draft that mentions a hazard, and never lowers one", () => {
+    const input = { description: "The ceiling tile is sagging.", location: "", contactName: "", urgencyNote: "" };
+    const draft = { ...validDraft, source: "groq" as const };
+
+    expect(applySafetyFloor({ ...draft, priority: "low" }, input).priority).toBe("high");
+    expect(applySafetyFloor({ ...draft, priority: "critical" }, input).priority).toBe("critical");
+    expect(applySafetyFloor({ ...draft, priority: "low" }, { ...input, description: "Please restock the paper." }).priority).toBe("low");
   });
 });

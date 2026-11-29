@@ -30,6 +30,8 @@ export function isNavPathActive(pathname: string, itemPath: string, activeSlug: 
   if (pathname === href) return true;
   // A signed-in visitor at `/` (where the brand link used to point) sees the dashboard.
   if (itemPath === "/") return pathname === "/";
+  // The new request form lives under /requests but has its own sidebar item.
+  if (itemPath === "/requests" && pathname === scopedWorkspaceHref(activeSlug, "/submit")) return false;
   if (itemPath === "/onboarding") return isWorkspacePagePath(pathname, activeSlug);
   return pathname.startsWith(href);
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { startTransition, useActionState } from "react";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { approveRequestAction, rejectRequestAction } from "@/app/actions";
 import { CharLimitedTextarea } from "@/components/char-limited-textarea";
@@ -34,8 +34,20 @@ export function ReviewDecisionForm({
   const [rejectState, rejectAction, rejectPending] = useActionState(rejectRequestAction, initialState);
   const error = approveState.error ?? rejectState.error;
 
+  // React resets a form after its action runs, even when the action returns an error.
+  // Submitting through a transition keeps the admin's edits and note if a decision is
+  // refused, for example a rejection with no reason.
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (approvePending || rejectPending) return;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const decide = submitter?.dataset.decision === "reject" ? rejectAction : approveAction;
+    const formData = new FormData(event.currentTarget);
+    startTransition(() => decide(formData));
+  }
+
   return (
-    <form id={formId} action={approveAction} onKeyDown={blockEnterSubmit} className="stack" style={{ gap: 16 }}>
+    <form id={formId} action={approveAction} onKeyDown={blockEnterSubmit} onSubmit={handleSubmit} className="stack" style={{ gap: 16 }}>
       <fieldset disabled={decided} className="stack disabled:opacity-60" style={{ gap: 16 }}>
         {children}
 
@@ -50,28 +62,32 @@ export function ReviewDecisionForm({
           ) : null}
 
           <div className="field">
-            <label htmlFor="note" className="label">Decision note (optional)</label>
+            <label htmlFor="note" className="label">Note to requester</label>
             <CharLimitedTextarea
               id="note"
               name="note"
               max={2000}
               rows={3}
-              placeholder="Add context for this decision…"
+              placeholder="Explain this decision…"
               className="textarea"
               style={{ minHeight: 64 }}
+              aria-describedby="note-hint"
             />
+            <p id="note-hint" className="field-hint">The requester can read this. Required to reject, optional to approve.</p>
           </div>
         </div>
 
         {/* Approve stays first in the DOM so it remains the form's default button.
             The reversed row draws it on the right with Reject beside it. */}
         <div className="cluster flex-row-reverse">
-          <SubmitButton pending={approvePending} pendingText="Approving..." className="btn--sm w-auto">
+          <SubmitButton pending={approvePending} disabled={rejectPending} pendingText="Approving..." className="btn--sm w-auto">
             <Check size={15} /> Approve
           </SubmitButton>
           <SubmitButton
             formAction={rejectAction}
+            data-decision="reject"
             pending={rejectPending}
+            disabled={approvePending}
             pendingText="Rejecting..."
             className="btn--danger btn--sm w-auto"
             // A decided request locks, so a stray click here cannot be taken back.

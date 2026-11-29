@@ -88,6 +88,7 @@ describe("workspace foundation", () => {
       "ticket_activity",
       "ticket_notes",
       "request_attachments",
+      "request_messages",
       "workspace_metadata",
     ];
 

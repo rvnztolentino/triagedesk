@@ -256,6 +256,88 @@ export async function notifyRequestDecision(
   ]);
 }
 
+// The team wrote on a request → notify its requester. Like every message notification,
+// it never includes the message itself.
+export async function notifyRequesterOfMessage(
+  client: SupabaseClient,
+  input: { workspaceId: string; requestId: string; requesterUserId?: string; actorName: string; askForInfo: boolean }
+) {
+  if (!input.requesterUserId) return;
+
+  await insertNotifications(client, [
+    {
+      workspaceId: input.workspaceId,
+      userId: input.requesterUserId,
+      type: input.askForInfo ? "request_info_requested" : "request_message",
+      title: input.askForInfo ? "Your request needs more information" : `New reply on ${input.requestId}`,
+      body: input.askForInfo
+        ? `${input.actorName} asked a question about ${input.requestId}. Reply to send it back for review.`
+        : `${input.actorName} replied to you.`,
+      link: `/requests/${input.requestId}`,
+      actor: input.actorName,
+    },
+  ]);
+}
+
+// A requester wrote on their request → notify the ticket's assignee, or every admin
+// and owner when nobody who can still open it is assigned. A possible hazard always
+// goes to all of them, because the assignee may be away.
+export async function notifyStaffOfMessage(
+  client: SupabaseClient,
+  input: {
+    workspaceId: string;
+    requestId: string;
+    ticketId?: string;
+    assigneeUserId?: string;
+    actorName: string;
+    actorUserId: string;
+    hazard: boolean;
+  }
+) {
+  const staff = await getWorkspaceMemberUserIds(client, input.workspaceId, ["admin", "owner"], input.actorUserId);
+  const recipients = input.hazard ? staff : staff.filter((userId) => userId === input.assigneeUserId);
+  const reference = input.ticketId ?? input.requestId;
+
+  await insertNotifications(
+    client,
+    (recipients.length > 0 ? recipients : staff).map((userId) => ({
+      workspaceId: input.workspaceId,
+      userId,
+      type: input.hazard ? ("request_hazard" as const) : ("request_message" as const),
+      title: input.hazard ? `Possible safety hazard on ${reference}` : `New reply on ${reference}`,
+      body: input.hazard ? `${input.actorName}'s reply mentions a possible hazard. Check the priority.` : `${input.actorName} replied.`,
+      link: input.ticketId ? `/tickets/${input.ticketId}` : `/review/${input.requestId}`,
+      actor: input.actorName,
+    }))
+  );
+}
+
+// A ticket's status changed → notify people whose request was closed as a duplicate of
+// it. They cannot open the ticket, so this links to their own request and says nothing
+// about the ticket beyond its status.
+export async function notifyDuplicateStatusChanged(
+  client: SupabaseClient,
+  input: {
+    workspaceId: string;
+    toStatus: TicketStatus;
+    actorName: string;
+    recipients: { userId: string; requestId: string }[];
+  }
+) {
+  await insertNotifications(
+    client,
+    input.recipients.map(({ userId, requestId }) => ({
+      workspaceId: input.workspaceId,
+      userId,
+      type: "duplicate_status_changed" as const,
+      title: `Update on ${requestId}: ${statusLabel(input.toStatus)}`,
+      body: `The ticket tracking this issue moved to ${statusLabel(input.toStatus)}.`,
+      link: `/requests/${requestId}`,
+      actor: input.actorName,
+    }))
+  );
+}
+
 // A ticket's status changed → notify the requester who owns it.
 export async function notifyTicketStatusChanged(
   client: SupabaseClient,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { globalSearchQuerySchema, requestSubmissionSchema, reviewApprovalSchema, ticketUpdateSchema, triageDraftSchema, userRoleSchema, userRoleUpdateSchema, workspaceInviteCodeSchema, workspaceNameSchema, workspaceSlugSchema } from "./schema";
+import { duplicateReviewSchema, globalSearchQuerySchema, isOpenRequest, requestMessageSchema, requestRejectionSchema, requestStatuses, requestSubmissionSchema, reviewApprovalSchema, ticketUpdateSchema, triageDraftSchema, userRoleSchema, userRoleUpdateSchema, workspaceInviteCodeSchema, workspaceNameSchema, workspaceSlugSchema } from "./schema";
 
 describe("schemas", () => {
   it("rejects empty request details", () => {
@@ -97,8 +97,50 @@ describe("schemas", () => {
     expect(globalSearchQuerySchema.safeParse("x".repeat(201)).success).toBe(false);
   });
 
+  // PostgREST returns timestamps with an offset and up to six fractional digits.
+  const expectedUpdatedAt = "2026-06-01T08:00:00.123456+00:00";
+
+  it("requires the version a ticket update was based on", () => {
+    const update = { ticketId: "TRG-1001", status: "open", priority: "high", department: "it" };
+
+    for (const version of [expectedUpdatedAt, "2026-06-01T08:00:00+00:00", "2026-06-01T08:00:00.000Z"]) {
+      expect(ticketUpdateSchema.parse({ ...update, expectedUpdatedAt: version }).expectedUpdatedAt).toBe(version);
+    }
+    for (const version of ["", "yesterday"]) {
+      expect(ticketUpdateSchema.safeParse({ ...update, expectedUpdatedAt: version }).error?.issues[0].message).toBe("Reload the page, then save again.");
+    }
+  });
+
+  it("requires a reason to reject and a ticket to mark a duplicate", () => {
+    expect(requestRejectionSchema.parse({ requestId: "REQ-1", triageId: "TRI-1", note: "  Not ours.  " }).note).toBe("Not ours.");
+    expect(requestRejectionSchema.safeParse({ requestId: "REQ-1", triageId: "TRI-1", note: "   " }).success).toBe(false);
+    expect(requestRejectionSchema.safeParse({ requestId: "REQ-1", triageId: "TRI-1", note: "x".repeat(2001) }).success).toBe(false);
+    expect(duplicateReviewSchema.safeParse({ requestId: "REQ-1", triageId: "TRI-1", duplicateOfTicketId: "" }).success).toBe(false);
+    expect(duplicateReviewSchema.safeParse({ requestId: "REQ-1", triageId: "TRI-1", duplicateOfTicketId: "TRG-1" }).success).toBe(true);
+  });
+
+  it("requires every decision to name the triage it was based on", () => {
+    const message = "Reload the page, then try again.";
+    const base = { requestId: "REQ-1", triageId: "" };
+    for (const result of [
+      requestRejectionSchema.safeParse({ ...base, note: "No." }),
+      duplicateReviewSchema.safeParse({ ...base, duplicateOfTicketId: "TRG-1" }),
+      reviewApprovalSchema.safeParse({ ...base, title: "Printer offline", priority: "high", department: "it", summary: "Printer offline at the front desk." }),
+    ]) {
+      expect(result.error?.issues.map((issue) => issue.message)).toEqual([message]);
+    }
+  });
+
+  it("limits messages and treats only undecided requests as open", () => {
+    const message = { requestId: "REQ-1", askForInfo: false };
+    expect(requestMessageSchema.parse({ ...message, body: "  Second floor.  " }).body).toBe("Second floor.");
+    expect(requestMessageSchema.safeParse({ ...message, body: "   " }).success).toBe(false);
+    expect(requestMessageSchema.safeParse({ ...message, body: "x".repeat(2001) }).success).toBe(false);
+    expect(requestStatuses.filter(isOpenRequest)).toEqual(["needs-review", "needs-info"]);
+  });
+
   it("requires a known priority on ticket updates", () => {
-    const update = { ticketId: "TRG-1001", status: "open", department: "it" };
+    const update = { ticketId: "TRG-1001", expectedUpdatedAt, status: "open", department: "it" };
 
     expect(ticketUpdateSchema.safeParse({ ...update, priority: "critical" }).success).toBe(true);
     expect(ticketUpdateSchema.safeParse(update).success).toBe(false);
@@ -106,7 +148,7 @@ describe("schemas", () => {
   });
 
   it("treats an empty assignee as unassigned and rejects anything that is not a user id", () => {
-    const update = { ticketId: "TRG-1001", status: "open", priority: "high", department: "it" };
+    const update = { ticketId: "TRG-1001", expectedUpdatedAt, status: "open", priority: "high", department: "it" };
     const userId = "33333333-3333-4333-8333-333333333333";
 
     expect(ticketUpdateSchema.parse(update).assigneeUserId).toBe("");
@@ -116,7 +158,7 @@ describe("schemas", () => {
   });
 
   it("accepts an optional assignee on approval", () => {
-    const approval = { requestId: "REQ-1001", title: "Printer offline", priority: "high", department: "it", summary: "Printer offline at the front desk." };
+    const approval = { requestId: "REQ-1001", triageId: "TRI-1001", title: "Printer offline", priority: "high", department: "it", summary: "Printer offline at the front desk." };
     const userId = "33333333-3333-4333-8333-333333333333";
 
     expect(reviewApprovalSchema.parse(approval).assigneeUserId).toBe("");

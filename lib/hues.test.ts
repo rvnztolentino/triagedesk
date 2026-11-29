@@ -27,6 +27,8 @@ describe("semantic hues", () => {
   // they never compete with it.
   it("keeps every status badge neutral", () => {
     const files = [
+      "../app/requests/page.tsx",
+      "../app/submit/confirm/page.tsx",
       "../app/tickets/page.tsx",
       "../app/tickets/[id]/page.tsx",
       "../app/review/[id]/page.tsx",

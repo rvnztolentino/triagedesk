@@ -93,8 +93,9 @@ create table if not exists requests (
   contact_name text not null default '',
   urgency_note text not null default '',
   image_url text,
-  status text not null check (status in ('needs-review', 'approved', 'rejected', 'duplicate')),
+  status text not null check (status in ('needs-review', 'needs-info', 'approved', 'rejected', 'duplicate')),
   duplicate_of_ticket_id text,
+  decision_note text not null default '',
   created_at timestamptz not null default now(),
   reviewed_at timestamptz
 );
@@ -195,11 +196,28 @@ create table if not exists notifications (
   created_at timestamptz not null default now()
 );
 
+-- The conversation between a requester and the team. It belongs to the request, so it
+-- carries on after approval. Internal notes live in ticket_notes, never here: every
+-- row in this table is readable by the requester.
+create table if not exists request_messages (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  request_id text not null references requests(id) on delete cascade,
+  author_user_id uuid references user_profiles(id) on delete set null,
+  author_name text not null default '',
+  from_staff boolean not null default false,
+  body text not null check (char_length(body) between 1 and 2000),
+  created_at timestamptz not null default now()
+);
+
 alter table requests add column if not exists requester_user_id uuid references user_profiles(id) on delete set null;
 alter table tickets add column if not exists requester_user_id uuid references user_profiles(id) on delete set null;
 -- The admin or owner working the ticket. Null means unassigned. The app clears it
 -- when the assignee leaves the workspace, is removed, or is demoted to requester.
 alter table tickets add column if not exists assignee_user_id uuid references user_profiles(id) on delete set null;
+-- Why a request was rejected. The requester can read it. Empty for any other status
+-- and for requests rejected before this column existed.
+alter table requests add column if not exists decision_note text not null default '';
 alter table requests add column if not exists workspace_id uuid references workspaces(id) on delete cascade;
 alter table ai_triage_results add column if not exists workspace_id uuid references workspaces(id) on delete cascade;
 alter table tickets add column if not exists workspace_id uuid references workspaces(id) on delete cascade;
@@ -223,6 +241,11 @@ alter table user_profiles add column if not exists is_demo boolean not null defa
 -- Partial index: the cleanup sweep only ever scans expired demo workspaces, and demo
 -- rows are a small minority, so keeping real workspaces out of the index keeps it tiny.
 create index if not exists workspaces_demo_expiry_idx on workspaces (expires_at) where is_demo;
+
+-- 'needs-info' is a request an admin has asked a question about. It waits on the
+-- requester, and their reply moves it back to 'needs-review'. Idempotent.
+alter table requests drop constraint if exists requests_status_check;
+alter table requests add constraint requests_status_check check (status in ('needs-review', 'needs-info', 'approved', 'rejected', 'duplicate'));
 
 -- Retire the ticket-level 'needs-review' status (review is a request-stage concept).
 -- Migrate any existing rows, then tighten the status check constraint. Idempotent.
@@ -347,6 +370,11 @@ create index if not exists workspace_members_user_created_at_idx on workspace_me
 create index if not exists workspace_invites_workspace_created_at_idx on workspace_invites (workspace_id, created_at desc);
 create index if not exists departments_workspace_name_idx on departments (workspace_id, name);
 create index if not exists request_attachments_workspace_request_created_at_idx on request_attachments (workspace_id, request_id, created_at desc);
+create index if not exists request_messages_workspace_request_created_at_idx on request_messages (workspace_id, request_id, created_at desc);
+create index if not exists request_messages_request_id_idx on request_messages (request_id);
+create index if not exists request_messages_author_user_id_idx on request_messages (author_user_id) where author_user_id is not null;
+-- Finds the requests closed as duplicates of a ticket.
+create index if not exists requests_workspace_duplicate_ticket_idx on requests (workspace_id, duplicate_of_ticket_id) where duplicate_of_ticket_id is not null;
 create index if not exists notifications_user_workspace_created_at_idx on notifications (user_id, workspace_id, created_at desc);
 create index if not exists notifications_user_workspace_unread_idx on notifications (user_id, workspace_id) where read_at is null;
 
@@ -422,6 +450,11 @@ begin
       add constraint request_attachments_workspace_request_fkey
       foreign key (workspace_id, request_id) references requests(workspace_id, id) on delete cascade;
   end if;
+  if not exists (select 1 from pg_constraint where conname = 'request_messages_workspace_request_fkey') then
+    alter table request_messages
+      add constraint request_messages_workspace_request_fkey
+      foreign key (workspace_id, request_id) references requests(workspace_id, id) on delete cascade;
+  end if;
 end $$;
 
 -- Supabase no longer exposes new public tables to PostgREST/GraphQL by default.
@@ -440,6 +473,7 @@ grant select, insert, update, delete on table tickets to authenticated;
 grant select, insert, delete on table ticket_activity to authenticated;
 grant select, insert, update, delete on table ticket_notes to authenticated;
 grant select, insert, delete on table request_attachments to authenticated;
+grant select on table request_messages to authenticated;
 grant select, insert, update, delete on table workspace_metadata to authenticated;
 grant select, update, delete on table notifications to authenticated;
 
@@ -456,6 +490,7 @@ grant select, insert, update, delete on table
   ticket_notes,
   workspace_metadata,
   request_attachments,
+  request_messages,
   notifications
 to service_role;
 
@@ -759,6 +794,68 @@ revoke all on function can_view_workspace_request(uuid, text) from public, anon,
 revoke all on function can_view_workspace_ticket(uuid, text) from public, anon, authenticated;
 grant execute on function can_view_workspace_request(uuid, text) to service_role;
 grant execute on function can_view_workspace_ticket(uuid, text) to service_role;
+
+-- Saves a message and any status change it causes as one unit. The row lock makes a
+-- concurrent decision wait its turn, so a reply can never reopen a decided request.
+-- The caller has already authorized the author and sets target_from_staff from their
+-- role. Returns no row when the request is missing, is not the author's, or is
+-- already decided and so can no longer be put on hold.
+-- Security invoker: only service_role may call this, and it has the table grants.
+create or replace function post_request_message(
+  target_workspace_id uuid,
+  target_request_id text,
+  target_author_id uuid,
+  target_author_name text,
+  target_body text,
+  target_from_staff boolean,
+  target_ask_for_info boolean
+)
+returns table (next_status text, previous_status text, owner_user_id uuid)
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  target_request requests%rowtype;
+  new_status text;
+begin
+  select r.* into target_request
+  from requests r
+  where r.workspace_id = target_workspace_id and r.id = target_request_id
+  for update;
+
+  if not found then
+    return;
+  end if;
+  if not target_from_staff and target_request.requester_user_id is distinct from target_author_id then
+    return;
+  end if;
+
+  new_status := target_request.status;
+  if target_ask_for_info then
+    if not target_from_staff or target_request.status not in ('needs-review', 'needs-info') then
+      return;
+    end if;
+    new_status := 'needs-info';
+  elsif target_request.status = 'needs-info' and target_request.requester_user_id = target_author_id then
+    new_status := 'needs-review';
+  end if;
+
+  insert into request_messages (workspace_id, request_id, author_user_id, author_name, from_staff, body)
+  values (target_workspace_id, target_request_id, target_author_id, target_author_name, target_from_staff, target_body);
+
+  if new_status <> target_request.status then
+    update requests r
+    set status = new_status
+    where r.workspace_id = target_workspace_id and r.id = target_request_id;
+  end if;
+
+  return query select new_status, target_request.status, target_request.requester_user_id;
+end;
+$$;
+
+revoke all on function post_request_message(uuid, text, uuid, text, text, boolean, boolean) from public, anon, authenticated;
+grant execute on function post_request_message(uuid, text, uuid, text, text, boolean, boolean) to service_role;
 
 create or replace function check_rate_limit(
   target_scope text,
@@ -1173,7 +1270,7 @@ begin
   -- no real user's id leaks into the copy.
   insert into requests (
     id, workspace_id, requester_user_id, description, location, contact_name,
-    urgency_note, image_url, status, duplicate_of_ticket_id, created_at, reviewed_at
+    urgency_note, image_url, status, duplicate_of_ticket_id, decision_note, created_at, reviewed_at
   )
   select
     request_map ->> r.id,
@@ -1181,7 +1278,7 @@ begin
     new_profile_id,
     r.description, r.location, r.contact_name, r.urgency_note, r.image_url, r.status,
     ticket_map ->> r.duplicate_of_ticket_id,
-    r.created_at, r.reviewed_at
+    r.decision_note, r.created_at, r.reviewed_at
   from requests r
   where r.workspace_id = template_id;
 
@@ -1274,6 +1371,7 @@ alter table tickets enable row level security;
 alter table ticket_activity enable row level security;
 alter table ticket_notes enable row level security;
 alter table request_attachments enable row level security;
+alter table request_messages enable row level security;
 alter table workspace_metadata enable row level security;
 alter table notifications enable row level security;
 
@@ -1385,6 +1483,10 @@ drop policy if exists request_attachments_insert_visible_request on request_atta
 create policy request_attachments_insert_visible_request on request_attachments for insert with check (can_view_workspace_request(workspace_id, request_id));
 drop policy if exists request_attachments_delete_visible_request on request_attachments;
 create policy request_attachments_delete_visible_request on request_attachments for delete using (can_view_workspace_request(workspace_id, request_id));
+
+-- Messages are written only through post_request_message, so there is no insert policy.
+drop policy if exists request_messages_select_visible_request on request_messages;
+create policy request_messages_select_visible_request on request_messages for select using (can_view_workspace_request(workspace_id, request_id));
 
 drop policy if exists workspace_metadata_select_member on workspace_metadata;
 create policy workspace_metadata_select_member on workspace_metadata for select using (is_workspace_member(workspace_id));

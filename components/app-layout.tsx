@@ -8,6 +8,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Building2,
+  ClipboardList,
   Inbox,
   LayoutDashboard,
   LogOut,
@@ -39,6 +40,7 @@ const ownerNavItems = [
   { href: "/", icon: LayoutDashboard, label: "Dashboard" },
   { href: "/submit", icon: Plus, label: "New Request" },
   { href: "/review", icon: Inbox, label: "Review Queue" },
+  { href: "/requests", icon: ClipboardList, label: "All Requests" },
   { href: "/tickets", icon: Ticket, label: "All Tickets" },
   { href: "/users", icon: Users, label: "Users" },
   { href: "/settings", icon: Settings, label: "Settings" },
@@ -48,6 +50,7 @@ const adminNavItems = ownerNavItems;
 
 const requesterNavItems = [
   { href: "/submit", icon: Plus, label: "New Request" },
+  { href: "/requests", icon: ClipboardList, label: "My Requests" },
   { href: "/tickets", icon: Ticket, label: "My Tickets" },
 ];
 

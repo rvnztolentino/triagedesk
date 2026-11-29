@@ -3,7 +3,7 @@ import { Building2, Sparkles } from "lucide-react";
 import { requireWorkspaceAdminContext } from "@/lib/auth";
 import { listDepartments, listReviewItems } from "@/lib/store";
 import { getRuntimeSetupStatus } from "@/lib/supabase";
-import { sentenceCase } from "@/lib/format";
+import { formatDate, relativeTime, sentenceCase } from "@/lib/format";
 import { priorityHue } from "@/lib/hues";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
 
@@ -27,7 +27,7 @@ export async function ReviewQueueView({ workspaceSlug }: { workspaceSlug?: strin
         <h1 className="page-title">
           Requests awaiting review
         </h1>
-        <p className="page-sub">Check what the AI suggested, then approve, edit, or reject each request.</p>
+        <p className="page-sub">Most urgent first, then longest waiting. Check each suggestion before you decide.</p>
       </div>
 
       <div className="card">
@@ -49,7 +49,7 @@ export async function ReviewQueueView({ workspaceSlug }: { workspaceSlug?: strin
             <div style={{ maxWidth: "40ch", fontSize: 13.5 }}>
               {isSetupRequired
                 ? "Database and AI triage configuration must be completed."
-                : "New submissions will appear here after AI triage."}
+                : "New submissions will appear here after triage."}
             </div>
             <div style={{ marginTop: 6 }}>
               {isSetupRequired ? (
@@ -84,7 +84,7 @@ export async function ReviewQueueView({ workspaceSlug }: { workspaceSlug?: strin
                       </div>
                       <div className="cluster wrap" style={{ gap: 10, marginTop: 5 }}>
                         <span className="faint tabular-nums" style={{ fontSize: 11.5 }}>
-                          {new Date(request.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                          {formatDate(request.createdAt)} · {relativeTime(request.createdAt)}
                         </span>
                         <span className="faint" style={{ fontSize: 11.5 }}>
                           {request.location || "No location"} · {request.contactName || "Anonymous"}
@@ -92,6 +92,7 @@ export async function ReviewQueueView({ workspaceSlug }: { workspaceSlug?: strin
                       </div>
                     </div>
                     <div className="cluster" style={{ gap: 10 }}>
+                      {triage.source === "rules" ? <span className="badge" data-hue="neutral">Keyword triage</span> : null}
                       <span className="badge" data-hue={priorityHue(triage.priority)}>
                         {sentenceCase(triage.priority)}
                       </span>

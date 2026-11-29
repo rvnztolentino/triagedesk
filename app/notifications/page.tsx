@@ -1,10 +1,12 @@
 import Link from "next/link";
 import {
+  AlertTriangle,
   Bell,
   CheckCircle2,
   Copy,
   Inbox,
   LogOut,
+  MessageSquare,
   ShieldCheck,
   Ticket,
   Trash2,
@@ -32,6 +34,10 @@ const typeIcon: Record<NotificationType, { icon: typeof Bell; hue: string }> = {
   request_approved: { icon: CheckCircle2, hue: "done" },
   request_rejected: { icon: XCircle, hue: "danger" },
   request_duplicate: { icon: Copy, hue: "neutral" },
+  request_info_requested: { icon: MessageSquare, hue: "warn" },
+  request_hazard: { icon: AlertTriangle, hue: "danger" },
+  request_message: { icon: MessageSquare, hue: "info" },
+  duplicate_status_changed: { icon: Copy, hue: "info" },
   ticket_status_changed: { icon: Ticket, hue: "info" },
   ticket_assigned: { icon: UserCheck, hue: "active" },
   member_joined: { icon: UserPlus, hue: "done" },

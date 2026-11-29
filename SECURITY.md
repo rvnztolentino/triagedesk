@@ -45,9 +45,7 @@ These are deliberate and documented, not undiscovered bugs. Please do not report
 
 **Account enumeration on the auth forms is intentional.** Sign-in and sign-up error copy discloses whether an email is already registered. This is a usability trade, made knowingly.
 
-**The AI safety floor is keyword-based.** Hazard language raises priority to `high` on both the model and rules paths. Because it matches keywords, unusual phrasing can slip past it and harmless phrasing can trip it. It is a floor, not a classifier, and it is not a safety guarantee.
-
-**Triage confidence is presentational.** The confidence bar is derived deterministically from the record ID. It is not a model-produced confidence score and carries no signal.
+**The AI safety floor is keyword-based.** Hazard language raises priority to at least `high` on both the model and rules paths, and when a requester's reply mentions a hazard before a decision. After a decision, the reply alerts the workspace's other admins and the ticket's priority does not change. Because it matches keywords, unusual phrasing can slip past it and harmless phrasing can trip it. It is a floor, not a classifier, and it is not a safety guarantee.
 
 ## Deploying Safely
 

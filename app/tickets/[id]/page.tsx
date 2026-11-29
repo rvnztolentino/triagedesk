@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Activity, Building2, ChevronRight, Clock, FileText, MapPin, Paperclip, RefreshCw, Sparkles, User, UserCheck } from "lucide-react";
+import { Activity, AlertTriangle, Building2, ChevronRight, Clock, FileText, MapPin, Paperclip, RefreshCw, Sparkles, User, UserCheck } from "lucide-react";
 import { AttachmentFileName } from "@/components/attachment-file-name";
-import { ConfidenceMeter } from "@/components/confidence-meter";
+import { RequestConversation } from "@/components/request-conversation";
 import { TicketUpdateForm } from "@/components/ticket-update-form";
 import { getUserProfile, requireWorkspaceContext } from "@/lib/auth";
 import { formatDateTime, relativeTime, sentenceCase } from "@/lib/format";
@@ -40,7 +40,7 @@ export async function TicketDetailView({ params, workspaceSlug }: { params: Prom
     notFound();
   }
 
-  const { ticket, aiPriority, summaryEdited, activity, notes, attachments, similarTickets, confidence } = detail;
+  const { ticket, suggestedPriority, triageSource, summaryEdited, activity, notes, attachments, messages, linkedRequests, similarTickets } = detail;
   const requester = ticket.requesterUserId ? await getUserProfile(ticket.requesterUserId) : undefined;
   const requesterName = requester?.displayName || ticket.contactName || "Anonymous";
   // An assignee who has since left or been demoted is not in the list, so the ticket
@@ -69,7 +69,11 @@ export async function TicketDetailView({ params, workspaceSlug }: { params: Prom
           <div className="card">
             <div className="panel-head">
               <div className="section-title">Details</div>
-              {ticket.requestId ? <span className="eyebrow">From request</span> : null}
+              {ticket.requestId ? (
+                <Link href={href(isAdmin ? `/review/${ticket.requestId}` : `/requests/${ticket.requestId}`)} className="eyebrow">
+                  From {ticket.requestId}
+                </Link>
+              ) : null}
             </div>
             <div className="card-pad">
               <p style={{ lineHeight: 1.6, fontSize: 14 }}>{ticket.description}</p>
@@ -99,21 +103,30 @@ export async function TicketDetailView({ params, workspaceSlug }: { params: Prom
                 </div>
               ) : null}
 
+              {ticket.urgencyNote ? (
+                <div className="callout" style={{ marginTop: 18 }}>
+                  <div className="label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <AlertTriangle size={12} aria-hidden="true" /> Urgency note
+                  </div>
+                  <p style={{ marginTop: 6, fontSize: 13.5, overflowWrap: "anywhere" }}>{ticket.urgencyNote}</p>
+                </div>
+              ) : null}
+
               <div className="callout callout--accent" style={{ marginTop: 18 }}>
                 <div className="between wrap" style={{ gap: 8 }}>
                   <div className="label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <Sparkles size={12} /> AI triage summary
+                    {triageSource === "groq" ? <Sparkles size={12} aria-hidden="true" /> : null}
+                    {triageSource === "groq" ? "AI triage summary" : triageSource === "rules" ? "Keyword triage summary" : "Triage summary"}
                   </div>
                   {summaryEdited ? <span className="badge" data-hue="neutral">Edited by admin</span> : null}
                 </div>
                 <p style={{ marginTop: 8, fontSize: 13.5, lineHeight: 1.55 }}>{ticket.triageSummary}</p>
                 <p className="muted" style={{ marginTop: 6, fontSize: 12.5 }}>{ticket.priorityReasoning}</p>
-                {aiPriority && aiPriority !== ticket.priority ? (
+                {suggestedPriority && suggestedPriority !== ticket.priority ? (
                   <p className="faint" style={{ marginTop: 6, fontSize: 12 }}>
-                    AI suggested {aiPriority} priority. This ticket is now {ticket.priority}, so the reasoning above describes the original suggestion.
+                    Triage suggested {suggestedPriority} priority. This ticket is now {ticket.priority}, so the reasoning above describes the original suggestion.
                   </p>
                 ) : null}
-                <ConfidenceMeter seed={confidence.seed} similarCount={confidence.similarCount} className="mt-4" />
               </div>
 
               {ticket.resolutionNotes ? (
@@ -124,6 +137,33 @@ export async function TicketDetailView({ params, workspaceSlug }: { params: Prom
               ) : null}
             </div>
           </div>
+
+          {/* Seeded sample tickets have no request, so they have no conversation. */}
+          {ticket.requestId ? (
+            <RequestConversation requestId={ticket.requestId} messages={messages} workspaceSlug={workspaceSlug} />
+          ) : null}
+
+          {linkedRequests.length > 0 ? (
+            <div className="card">
+              <div className="panel-head">
+                <div className="section-title">Duplicate requests</div>
+                <span className="eyebrow">{linkedRequests.length} linked</span>
+              </div>
+              <div className="list">
+                {linkedRequests.map((linked) => (
+                  <Link key={linked.id} href={href(`/review/${linked.id}`)} className="row-link">
+                    <div className="between" style={{ gap: 12 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <span className="mono faint" style={{ fontSize: 11.5 }}>{linked.id} · {linked.contactName || "Anonymous"}</span>
+                        <div className="truncate" style={{ fontWeight: 550, fontSize: 13.5, marginTop: 4 }}>{linked.description}</div>
+                      </div>
+                      <ChevronRight size={16} className="faint shrink-0" />
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {isAdmin ? (
             <div className="card">
@@ -155,7 +195,7 @@ export async function TicketDetailView({ params, workspaceSlug }: { params: Prom
           <div className="card">
             <div className="panel-head">
               <div className="section-title">Similar tickets</div>
-              <span className="eyebrow">Same department</span>
+              <span className="eyebrow">{similarTickets.length} match{similarTickets.length === 1 ? "" : "es"}</span>
             </div>
             {similarTickets.length === 0 ? (
               <div className="card-pad"><p className="muted" style={{ fontSize: 13 }}>No close matches found.</p></div>
@@ -164,9 +204,12 @@ export async function TicketDetailView({ params, workspaceSlug }: { params: Prom
                 {similarTickets.map((similar) => (
                   <Link key={similar.id} href={href(`/tickets/${similar.id}`)} className="row-link">
                     <div className="between">
-                      <div className="cluster" style={{ gap: 10, minWidth: 0 }}>
-                        <span className="mono faint" style={{ fontSize: 11.5 }}>{similar.id}</span>
-                        <span style={{ fontWeight: 550, fontSize: 13.5 }}>{similar.title}</span>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="cluster wrap" style={{ gap: 10 }}>
+                          <span className="mono faint" style={{ fontSize: 11.5 }}>{similar.id}</span>
+                          <span style={{ fontWeight: 550, fontSize: 13.5 }}>{similar.title}</span>
+                        </div>
+                        <div className="faint" style={{ fontSize: 12, marginTop: 2 }}>{similar.reason}</div>
                       </div>
                       <ChevronRight size={16} className="faint" />
                     </div>
@@ -182,8 +225,10 @@ export async function TicketDetailView({ params, workspaceSlug }: { params: Prom
           {isAdmin ? (
             <div className="card card-pad">
               <TicketUpdateForm
+                key={ticket.updatedAt}
                 workspaceSlug={workspaceSlug}
                 ticketId={ticket.id}
+                updatedAt={ticket.updatedAt}
                 status={ticket.status}
                 priority={ticket.priority}
                 department={ticket.department}

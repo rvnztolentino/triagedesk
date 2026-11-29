@@ -107,9 +107,9 @@ pnpm test
 ## Important Notes
 
 - **Authorization lives in the app code.** Supabase is only a database here; Clerk handles sign-in. The app connects with the service-role key, which bypasses Row Level Security, so a missing permission check in `lib/auth.ts` or `lib/workspaces.ts` has no database backstop.
-- **Admins make the final call.** A new request waits for admin review. When Groq fails, the app falls back to keyword rules and logs the fallback.
-- **Hazard language is never Low priority.** A keyword-based safety check raises the priority of any request that mentions a hazard.
-- **The AI sees only the request text.** Groq receives the description, location, and urgency note. It never sees attachments, contact names, or who sent the request.
+- **Admins make the final call.** A new request waits for admin review. When Groq fails, the app falls back to keyword rules, labels the draft as keyword triage, and logs the fallback.
+- **Hazard language is never Low priority.** A keyword-based safety check raises the priority of any request that mentions a hazard, including in the requester's replies before a decision. After a decision, a reply that mentions a hazard alerts the workspace's other admins instead.
+- **The AI sees only the request text.** Groq receives the description, location, and urgency note, along with the workspace's department names and IDs. The app does not send it attachments, the contact name field, the requester's account details, replies, or other tickets. Anything typed into those three request fields is sent as written.
 - **Submitting a request:** only the description is required. Attachments can be JPG, PNG, WebP, PDF, DOCX, TXT, CSV, or JSON, with up to 3 files per request at 10 MiB each.
 - **Limits:** each user can have 3 workspaces. Each workspace allows 20 members, 5 active invites, and 10 custom departments. Submissions, uploads, and admin actions are rate-limited.
 - **Live demo:** demo workspaces expire after 4 hours. Demo visitors cannot upload files, invite members, or change account settings. The `demo-clinic` workspace is only the seed template for the live demo: nobody can join or open it.

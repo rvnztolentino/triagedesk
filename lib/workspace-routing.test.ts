@@ -23,6 +23,10 @@ describe("workspace routing", () => {
     expect(isNavPathActive("/w/acme/tickets", "/", "acme")).toBe(false);
     expect(isNavPathActive("/w/acme/tickets/TKT-1", "/tickets", "acme")).toBe(true);
     expect(isNavPathActive("/w/acme/requests/new", "/submit", "acme")).toBe(true);
+    // The form lives under /requests, so only one of the two items may light up.
+    expect(isNavPathActive("/w/acme/requests/new", "/requests", "acme")).toBe(false);
+    expect(isNavPathActive("/w/acme/requests", "/requests", "acme")).toBe(true);
+    expect(isNavPathActive("/w/acme/requests/REQ-1", "/requests", "acme")).toBe(true);
 
     expect(isNavPathActive("/onboarding", "/onboarding", "acme")).toBe(true);
     expect(isNavPathActive("/w/acme", "/onboarding", "acme")).toBe(true);

@@ -36,7 +36,8 @@ function from(table: string) {
     if (table === "workspace_members") return { data: memberRow, error: null };
     if (table === "workspaces") return { data: { is_demo: false }, error: null };
     if (table === "user_profiles") return { data: { display_name: "Ana Reyes", email: "ana@example.com" }, error: null };
-    if (table === "requests") return { data: requestRow, error: null };
+    // A list read here is the lookup for requests linked as duplicates. There are none.
+    if (table === "requests") return { data: call.single ? requestRow : [], error: null };
     if (table === "ai_triage_results") return { data: triageRow, error: null };
     return { data: null, error: null };
   };
@@ -46,6 +47,10 @@ function from(table: string) {
     limit: () => chain,
     eq: (column: string, value: unknown) => {
       call.filters[column] = value;
+      return chain;
+    },
+    in: (column: string, values: unknown[]) => {
+      call.filters[column] = values;
       return chain;
     },
     insert: (payload: unknown) => {
@@ -103,10 +108,10 @@ const triageRow = {
   similar_ticket_ids: [],
   created_at: "2026-06-01T07:56:00.000Z",
 };
-const approval = { requestId: "REQ-1001", title: "Front desk printer offline", priority: "high" as const, department: "it", summary: "Printer offline at the front desk." };
+const approval = { requestId: "REQ-1001", triageId: "TRI-1001", title: "Front desk printer offline", priority: "high" as const, department: "it", summary: "Printer offline at the front desk." };
 const owner = { id: OWNER_ID, name: "Olivia Owner" };
 
-const update = { ticketId: "TRG-1001", status: "open" as const, priority: "high" as const, department: "it", resolutionNotes: "", note: "" };
+const update = { ticketId: "TRG-1001", expectedUpdatedAt: "2026-06-01T08:00:00.000Z", status: "open" as const, priority: "high" as const, department: "it", resolutionNotes: "", note: "" };
 
 function callsTo(table: string, op: Call["op"]) {
   return calls.filter((call) => call.table === table && call.op === op);
@@ -153,7 +158,7 @@ describe("ticket assignee", () => {
     expect(callsTo("workspace_members", "select")[0].filters).toEqual({ workspace_id: WORKSPACE_ID, user_id: ADMIN_ID });
     const [write] = callsTo("tickets", "update");
     expect(write.payload).toMatchObject({ assignee_user_id: ADMIN_ID });
-    expect(write.filters).toEqual({ workspace_id: WORKSPACE_ID, id: "TRG-1001" });
+    expect(write.filters).toEqual({ workspace_id: WORKSPACE_ID, id: "TRG-1001", updated_at: "2026-06-01T08:00:00.000Z" });
     expect(callsTo("ticket_activity", "insert")[0].payload).toMatchObject({ action: "Ticket updated", details: "Assigned to Ana Reyes." });
     expect(callsTo("notifications", "insert")[0].payload).toEqual([
       expect.objectContaining({

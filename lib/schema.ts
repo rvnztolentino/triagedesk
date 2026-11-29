@@ -4,7 +4,10 @@ import { containsProfanity } from "@/lib/display-name";
 
 export const priorities = ["low", "medium", "high", "critical"] as const;
 export const defaultDepartmentIds = ["it", "facilities", "maintenance", "security", "admin", "clinic"] as const;
-export const requestStatuses = ["needs-review", "approved", "rejected", "duplicate"] as const;
+export const requestStatuses = ["needs-review", "needs-info", "approved", "rejected", "duplicate"] as const;
+// Undecided: waiting on an admin, or on the requester's answer to a question. An admin
+// can decide either one.
+export const openRequestStatuses = ["needs-review", "needs-info"] as const;
 export const ticketStatuses = ["new", "open", "in-progress", "resolved", "closed"] as const;
 export const triageSources = ["rules", "groq"] as const;
 export const userRoles = ["requester", "admin", "owner"] as const;
@@ -14,6 +17,10 @@ export const notificationTypes = [
   "request_approved",
   "request_rejected",
   "request_duplicate",
+  "request_info_requested",
+  "request_message",
+  "request_hazard",
+  "duplicate_status_changed",
   "ticket_status_changed",
   "ticket_assigned",
   "member_joined",
@@ -51,8 +58,13 @@ export const triageDraftSchema = z.object({
 // A workspace member's user id, or empty for unassigned.
 export const assigneeUserIdSchema = z.union([z.literal(""), z.string().uuid()]).default("");
 
+// The triage result the review page was showing. A decision is refused if a newer one
+// exists, because that means a reply raised the priority after the page was opened.
+const reviewedTriageIdSchema = z.string().min(1, "Reload the page, then try again.");
+
 export const reviewApprovalSchema = z.object({
   requestId: z.string().min(1),
+  triageId: reviewedTriageIdSchema,
   title: z.string().trim().min(3).max(160),
   priority: prioritySchema,
   department: departmentSchema,
@@ -61,8 +73,29 @@ export const reviewApprovalSchema = z.object({
   note: z.string().trim().max(2000).default(""),
 });
 
+export const requestRejectionSchema = z.object({
+  requestId: z.string().min(1),
+  triageId: reviewedTriageIdSchema,
+  note: z.string().trim().min(1, "Add a note telling the requester why this was rejected.").max(2000, "Keep the note under 2,000 characters."),
+});
+
+export const duplicateReviewSchema = z.object({
+  requestId: z.string().min(1),
+  triageId: reviewedTriageIdSchema,
+  duplicateOfTicketId: z.string().min(1, "Choose the ticket this request duplicates."),
+});
+
+export const requestMessageSchema = z.object({
+  requestId: z.string().min(1),
+  body: z.string().trim().min(1, "Write a message first.").max(2000, "Keep the message under 2,000 characters."),
+  askForInfo: z.boolean(),
+});
+
 export const ticketUpdateSchema = z.object({
   ticketId: z.string().min(1),
+  // The ticket's updated_at when the form was rendered. A save is refused if the
+  // ticket has changed since, so it can never overwrite a newer edit.
+  expectedUpdatedAt: z.string().datetime({ offset: true, message: "Reload the page, then save again." }),
   status: ticketStatusSchema,
   priority: prioritySchema,
   department: departmentSchema,
@@ -178,6 +211,16 @@ export type Priority = z.infer<typeof prioritySchema>;
 export type Department = z.infer<typeof departmentSchema>;
 export type RequestStatus = z.infer<typeof requestStatusSchema>;
 export type TicketStatus = z.infer<typeof ticketStatusSchema>;
+
+// `priorities` runs from least to most urgent.
+export function priorityRank(priority: Priority) {
+  return priorities.indexOf(priority);
+}
+
+export function isOpenRequest(status: RequestStatus) {
+  return (openRequestStatuses as readonly RequestStatus[]).includes(status);
+}
+
 export type TriageSource = z.infer<typeof triageSourceSchema>;
 export type UserRole = z.infer<typeof userRoleSchema>;
 export type AssignableUserRole = z.infer<typeof assignableUserRoleSchema>;
@@ -199,8 +242,46 @@ export interface RequestRecord extends RequestSubmission {
   status: RequestStatus;
   imageUrl?: string;
   duplicateOfTicketId?: string;
+  // Why a request was rejected. The requester can read it.
+  decisionNote?: string;
   createdAt: string;
   reviewedAt?: string;
+}
+
+// One message in the conversation between a requester and the team.
+export interface RequestMessageRecord {
+  id: string;
+  authorName: string;
+  fromStaff: boolean;
+  body: string;
+  createdAt: string;
+}
+
+// The ticket a request became, or the one it duplicates. A duplicate's ticket usually
+// belongs to someone else, so this carries nothing but its id and status.
+export interface RequestTicket {
+  id: string;
+  status: TicketStatus;
+  canOpen: boolean;
+}
+
+export interface RequestListItem {
+  id: string;
+  // Missing when the request has no triage result, which also means it has no page.
+  title?: string;
+  description: string;
+  location: string;
+  contactName: string;
+  status: RequestStatus;
+  ticket?: Pick<RequestTicket, "id" | "status">;
+  createdAt: string;
+}
+
+// A request an admin closed as a duplicate of a ticket.
+export interface LinkedRequest {
+  id: string;
+  description: string;
+  contactName: string;
 }
 
 export interface TriageResultRecord extends TriageDraft {

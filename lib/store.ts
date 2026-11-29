@@ -6,16 +6,24 @@ import {
 } from "@/lib/supabase";
 import {
   defaultDepartmentIds,
+  isOpenRequest,
+  openRequestStatuses,
+  priorityRank,
   workspaceDepartmentCreateSchema,
   workspaceDepartmentDeleteSchema,
   type Department,
   type DepartmentRecord,
   type AppUser,
   type GlobalSearchTicket,
+  type LinkedRequest,
   type Priority,
   type RequestAttachmentRecord,
+  type RequestListItem,
+  type RequestMessageRecord,
   type RequestRecord,
+  type RequestStatus,
   type RequestSubmission,
+  type RequestTicket,
   type SimilarTicket,
   type TicketActivityRecord,
   type TicketNoteRecord,
@@ -25,12 +33,15 @@ import {
   type TriageResultRecord,
 } from "@/lib/schema";
 import { assertWorkspaceMutable, DEMO_WORKSPACE_ID, MAX_CUSTOM_WORKSPACE_DEPARTMENTS, requireAssignableWorkspaceMember } from "@/lib/workspaces";
-import { triageConfidenceInput } from "@/lib/confidence";
+import { mentionsHazard } from "@/lib/triage";
 import { PublicError } from "@/lib/errors";
 import {
   getUserDisplayName,
+  notifyDuplicateStatusChanged,
+  notifyRequesterOfMessage,
   notifyRequestSubmitted,
   notifyRequestDecision,
+  notifyStaffOfMessage,
   notifyTicketAssigned,
   notifyTicketStatusChanged,
 } from "@/lib/notifications";
@@ -41,6 +52,14 @@ export interface ReviewItem {
   triage: TriageResultRecord;
   similarTickets: SimilarTicket[];
   attachments: RequestAttachmentRecord[];
+}
+
+// What the review queue lists. Files and similar tickets load when a request is opened.
+export type ReviewQueueItem = Pick<ReviewItem, "request" | "triage">;
+
+export interface RequestBundle extends ReviewItem {
+  messages: RequestMessageRecord[];
+  ticket?: RequestTicket;
 }
 
 export interface DashboardData {
@@ -331,6 +350,15 @@ const seededNotes: SeedRecord<TicketNoteRecord>[] = [
 // Shown when a review decision arrives for a request that is no longer waiting on one.
 const REQUEST_ALREADY_REVIEWED_MESSAGE = "That request was already reviewed. Refresh the queue to see where it stands.";
 
+// Shown when a reply raised the priority after the review page was opened.
+const REQUEST_TRIAGE_CHANGED_MESSAGE = "New safety information changed this request's priority. Copy anything you typed, then reload the page before deciding.";
+
+// Shown when a ticket was saved by someone else after this form was opened.
+const TICKET_CHANGED_MESSAGE = "This ticket changed since you opened it. Copy anything you typed, then reload the page to see the latest version.";
+
+// Shown when the ticket fields were saved but the separate note insert failed.
+const TICKET_NOTE_FAILED_MESSAGE = "The ticket was saved, but your internal note was not. Copy the note, reload the page, and add it again.";
+
 // What the activity feed records in place of an internal note's text.
 export const INTERNAL_NOTE_ACTIVITY_TEXT = "Internal note added.";
 
@@ -415,6 +443,7 @@ function requestFromRow(row: SupabaseRow): RequestRecord {
     status: asString(row.status) as RequestRecord["status"],
     imageUrl: row.image_url ? asString(row.image_url) : undefined,
     duplicateOfTicketId: row.duplicate_of_ticket_id ? asString(row.duplicate_of_ticket_id) : undefined,
+    decisionNote: row.decision_note ? asString(row.decision_note) : undefined,
     createdAt: asString(row.created_at),
     reviewedAt: row.reviewed_at ? asString(row.reviewed_at) : undefined,
   };
@@ -713,6 +742,12 @@ async function getLatestTriage(client: SupabaseClient, requestId: string, worksp
   return data ? triageFromRow(data as SupabaseRow) : undefined;
 }
 
+// Refuses a decision made from a review page that is missing a newer triage result.
+async function requireCurrentTriage(client: SupabaseClient, requestId: string, workspaceId: string, triageId: string) {
+  const triage = await getLatestTriage(client, requestId, workspaceId);
+  if (triage && triage.id !== triageId) throw new PublicError(REQUEST_TRIAGE_CHANGED_MESSAGE);
+}
+
 async function requireWorkspaceRequest(client: SupabaseClient, requestId: string, workspaceId: string) {
   const { data, error } = await client
     .from("requests")
@@ -732,7 +767,7 @@ async function requireWorkspaceTicket(client: SupabaseClient, ticketId: string, 
     .eq("id", ticketId)
     .maybeSingle();
   requireNoError(error, "Get workspace ticket");
-  if (!data) throw new Error("Ticket not found.");
+  if (!data) throw new PublicError("That ticket was not found in this workspace.");
 }
 
 async function listRequestAttachmentsFromClient(client: SupabaseClient, requestId: string, workspaceId: string) {
@@ -933,24 +968,55 @@ export async function createRequest(input: RequestSubmission, requester: AppUser
   const { error } = await client.from("requests").insert(requestToRow(request));
   requireNoError(error, "Create request");
 
-  await Promise.all([
-    addActivity(client, {
+  try {
+    await addActivity(client, {
       workspaceId,
       requestId: request.id,
       action: "Request saved",
       actor: requester.displayName,
       details: `${request.location}: ${request.description}`,
       createdAt: timestamp,
-    }),
-    notifyRequestSubmitted(client, {
-      workspaceId,
-      requestId: request.id,
-      requesterName: requester.displayName || requester.email,
-      requesterUserId: requester.id,
-    }),
-  ]);
+    });
+  } catch (activityError) {
+    await discardRequest(request.id, workspaceId);
+    throw activityError;
+  }
 
   return request;
+}
+
+// Tells admins a request is ready to review. Called only once its files and triage
+// are saved, because the review page cannot open a request without a triage result.
+export async function announceRequest(request: RequestRecord, requester: AppUser) {
+  await notifyRequestSubmitted(requireSupabaseAdminClient(), {
+    workspaceId: request.workspaceId,
+    requestId: request.id,
+    requesterName: requester.displayName || requester.email,
+    requesterUserId: requester.id,
+  });
+}
+
+// Undoes a submission that failed partway. Deleting the request cascades to its
+// triage, activity, and attachment rows. Returns whether the row was removed, so the
+// caller keeps the uploaded files when their rows may still exist. Best-effort: the
+// error that caused the rollback is the one the requester needs to see.
+export async function discardRequest(requestId: string, workspaceId: string) {
+  try {
+    const { data, error } = await requireSupabaseAdminClient()
+      .from("requests")
+      .delete()
+      .eq("workspace_id", workspaceId)
+      .eq("id", requestId)
+      // Never removes a request an admin has already decided.
+      .eq("status", "needs-review")
+      .select("id")
+      .maybeSingle();
+    requireNoError(error, "Discard request");
+    return Boolean(data);
+  } catch (error) {
+    captureOperationalError(error, { area: "discard_request" });
+    return false;
+  }
 }
 
 export async function createRequestAttachment(
@@ -1004,7 +1070,7 @@ export async function saveTriageResult(requestId: string, triage: TriageDraft, w
   await addActivity(client, {
     workspaceId,
     requestId,
-    action: "AI triage completed",
+    action: record.source === "groq" ? "AI triage completed" : "Keyword triage completed",
     actor: "System",
     details: `${record.priority.toUpperCase()} ${record.category} request assigned to ${record.department}.`,
     createdAt: record.createdAt,
@@ -1013,7 +1079,8 @@ export async function saveTriageResult(requestId: string, triage: TriageDraft, w
   return record;
 }
 
-export async function listReviewItems(workspaceId = DEMO_WORKSPACE_ID): Promise<ReviewItem[]> {
+// Most urgent first, then whoever has waited longest.
+export async function listReviewItems(workspaceId = DEMO_WORKSPACE_ID): Promise<ReviewQueueItem[]> {
   const client = getSupabaseAdminClient();
   if (!client) return [];
 
@@ -1022,46 +1089,31 @@ export async function listReviewItems(workspaceId = DEMO_WORKSPACE_ID): Promise<
     .select("*")
     .eq("workspace_id", workspaceId)
     .eq("status", "needs-review")
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: true });
   requireNoError(error, "List review items");
 
   const requests = ((data ?? []) as SupabaseRow[]).map(requestFromRow);
   if (requests.length === 0) return [];
 
-  // One read per table for the whole queue. This used to run three queries per queued
-  // request, one of which re-read every ticket in the workspace each time.
-  const requestIds = requests.map((request) => request.id);
-  const [triageRows, attachmentRows, candidates] = await Promise.all([
-    selectByRequestIds(client, "ai_triage_results", requestIds, workspaceId, false, "List review triage results"),
-    selectByRequestIds(client, "request_attachments", requestIds, workspaceId, true, "List review attachments"),
-    fetchSimilarityCandidates(client, workspaceId),
-  ]);
-
-  // Rows arrive newest first, so the first one seen for a request is its latest triage.
+  // One read for the whole queue, newest triage first, so the first one seen for a
+  // request is its latest.
+  const triageRows = await selectByRequestIds(client, requests.map((request) => request.id), workspaceId);
   const triageByRequest = new Map<string, TriageResultRecord>();
   for (const row of triageRows) {
     const triage = triageFromRow(row);
     if (!triageByRequest.has(triage.requestId)) triageByRequest.set(triage.requestId, triage);
   }
-  const attachmentsByRequest = new Map<string, RequestAttachmentRecord[]>();
-  for (const row of attachmentRows) {
-    const attachment = attachmentFromRow(row);
-    attachmentsByRequest.set(attachment.requestId, [...(attachmentsByRequest.get(attachment.requestId) ?? []), attachment]);
-  }
 
-  return requests.flatMap((request): ReviewItem[] => {
-    const triage = triageByRequest.get(request.id);
-    if (!triage) return [];
-    return [{
-      request,
-      triage,
-      similarTickets: rankSimilarTickets(candidates, `${request.description} ${request.location}`, request.id, triage.department),
-      attachments: attachmentsByRequest.get(request.id) ?? [],
-    }];
-  });
+  return requests
+    .flatMap((request): ReviewQueueItem[] => {
+      const triage = triageByRequest.get(request.id);
+      return triage ? [{ request, triage }] : [];
+    })
+    // The sort is stable, so equal priorities keep the oldest-first order of the read.
+    .sort((a, b) => priorityRank(b.triage.priority) - priorityRank(a.triage.priority));
 }
 
-export async function getRequestBundle(requestId: string, requesterUserId?: string, workspaceId = DEMO_WORKSPACE_ID): Promise<ReviewItem | undefined> {
+export async function getRequestBundle(requestId: string, requesterUserId?: string, workspaceId = DEMO_WORKSPACE_ID): Promise<RequestBundle | undefined> {
   const client = getSupabaseAdminClient();
   if (!client) return undefined;
 
@@ -1074,7 +1126,292 @@ export async function getRequestBundle(requestId: string, requesterUserId?: stri
 
   if (!data) return undefined;
 
-  return loadReviewItem(client, requestFromRow(data as SupabaseRow), workspaceId, { requesterUserId });
+  const request = requestFromRow(data as SupabaseRow);
+  const [item, messages, ticket] = await Promise.all([
+    loadReviewItem(client, request, workspaceId, { requesterUserId }),
+    listRequestMessages(client, request.id, workspaceId),
+    getRequestTicket(client, request, workspaceId, requesterUserId),
+  ]);
+  return item ? { ...item, messages, ticket } : undefined;
+}
+
+// Newest messages win if a thread is ever longer than this.
+const REQUEST_MESSAGE_LIMIT = 200;
+
+// Callers must already have checked that the viewer may see the request.
+async function listRequestMessages(client: SupabaseClient, requestId: string, workspaceId: string): Promise<RequestMessageRecord[]> {
+  const { data, error } = await client
+    .from("request_messages")
+    .select("id, author_name, from_staff, body, created_at")
+    .eq("workspace_id", workspaceId)
+    .eq("request_id", requestId)
+    .order("created_at", { ascending: false })
+    .limit(REQUEST_MESSAGE_LIMIT);
+  requireNoError(error, "List request messages");
+  return ((data ?? []) as SupabaseRow[])
+    .map((row) => ({
+      id: asString(row.id),
+      authorName: asString(row.author_name),
+      fromStaff: row.from_staff === true,
+      body: asString(row.body),
+      createdAt: asString(row.created_at),
+    }))
+    .reverse();
+}
+
+async function getRequestTicket(
+  client: SupabaseClient,
+  request: RequestRecord,
+  workspaceId: string,
+  requesterUserId?: string,
+): Promise<RequestTicket | undefined> {
+  const duplicateOf = request.status === "duplicate" ? request.duplicateOfTicketId : undefined;
+  if (request.status !== "approved" && !duplicateOf) return undefined;
+
+  // Only these columns: a duplicate's ticket usually belongs to another requester.
+  const query = client.from("tickets").select("id, status, requester_user_id").eq("workspace_id", workspaceId);
+  const { data, error } = await (duplicateOf ? query.eq("id", duplicateOf) : query.eq("request_id", request.id)).maybeSingle();
+  requireNoError(error, "Get request ticket");
+  if (!data) return undefined;
+
+  const row = data as SupabaseRow;
+  return {
+    id: asString(row.id),
+    status: asTicketStatus(row.status),
+    canOpen: !requesterUserId || row.requester_user_id === requesterUserId,
+  };
+}
+
+export const REQUESTS_PER_PAGE = 10;
+
+// One page of requests, filtered and counted by the database. Pass `requesterUserId`
+// for requesters so they only list their own. `term` must already be sanitized by
+// globalSearchQuerySchema: it is interpolated into a PostgREST `or()` filter.
+export async function listRequests(
+  input: { status?: RequestStatus; term?: string; page: number; requesterUserId?: string },
+  workspaceId: string,
+): Promise<{ items: RequestListItem[]; total: number; page: number }> {
+  const client = getSupabaseAdminClient();
+  if (!client) return { items: [], total: 0, page: 1 };
+
+  const readPage = (page: number) => {
+    let query = client
+      .from("requests")
+      .select("id, description, location, contact_name, status, duplicate_of_ticket_id, created_at", { count: "exact" })
+      .eq("workspace_id", workspaceId);
+    if (input.requesterUserId) query = query.eq("requester_user_id", input.requesterUserId);
+    if (input.status) query = query.eq("status", input.status);
+    if (input.term) {
+      const pattern = `"%${input.term}%"`;
+      query = query.or(["id", "description", "location", "contact_name"].map((column) => `${column}.ilike.${pattern}`).join(","));
+    }
+    const start = (page - 1) * REQUESTS_PER_PAGE;
+    // The id breaks ties, so a request cannot appear on two pages or none.
+    return query.order("created_at", { ascending: false }).order("id", { ascending: false }).range(start, start + REQUESTS_PER_PAGE - 1);
+  };
+
+  let page = input.page;
+  let result = await readPage(page);
+  // PostgREST refuses a page past the end, which an old link can ask for.
+  if (result.error?.code === "PGRST103" && page > 1) {
+    page = 1;
+    result = await readPage(page);
+  }
+  requireNoError(result.error, "List requests");
+
+  const rows = (result.data ?? []) as SupabaseRow[];
+  if (rows.length === 0) return { items: [], total: result.count ?? 0, page };
+
+  // One read per table for the whole page, never one per row.
+  const requestIds = rows.map((row) => asString(row.id));
+  const approvedIds = rows.filter((row) => row.status === "approved").map((row) => asString(row.id));
+  const duplicateOfIds = rows.filter((row) => row.status === "duplicate" && row.duplicate_of_ticket_id).map((row) => asString(row.duplicate_of_ticket_id));
+  const tickets = () => client.from("tickets").select("id, request_id, status").eq("workspace_id", workspaceId);
+  const noRows = { data: [], error: null };
+  const [triages, approved, originals] = await Promise.all([
+    client.from("ai_triage_results").select("request_id, title").eq("workspace_id", workspaceId).in("request_id", requestIds).order("created_at", { ascending: false }),
+    approvedIds.length > 0 ? tickets().in("request_id", approvedIds) : noRows,
+    duplicateOfIds.length > 0 ? tickets().in("id", duplicateOfIds) : noRows,
+  ]);
+  requireNoError(triages.error, "List request titles");
+  requireNoError(approved.error, "List request tickets");
+  requireNoError(originals.error, "List original tickets");
+
+  // Newest first, so the first title seen for a request is its latest.
+  const titles = new Map<string, string>();
+  for (const row of (triages.data ?? []) as SupabaseRow[]) {
+    const id = asString(row.request_id);
+    if (!titles.has(id)) titles.set(id, asString(row.title));
+  }
+  const toTicket = (row: SupabaseRow) => ({ id: asString(row.id), status: asTicketStatus(row.status) });
+  const ticketByRequest = new Map(((approved.data ?? []) as SupabaseRow[]).map((row) => [asString(row.request_id), toTicket(row)]));
+  const ticketById = new Map(((originals.data ?? []) as SupabaseRow[]).map((row) => [asString(row.id), toTicket(row)]));
+
+  return {
+    items: rows.map((row) => ({
+      id: asString(row.id),
+      title: titles.get(asString(row.id)),
+      description: asString(row.description),
+      location: asString(row.location),
+      contactName: asString(row.contact_name),
+      status: asString(row.status) as RequestStatus,
+      ticket: row.status === "duplicate" ? ticketById.get(asString(row.duplicate_of_ticket_id)) : ticketByRequest.get(asString(row.id)),
+      createdAt: asString(row.created_at),
+    })),
+    total: result.count ?? rows.length,
+    page,
+  };
+}
+
+// Posts to a request's conversation. `author.isStaff` must come from the caller's
+// workspace role. A requester can only post on their own request, and only staff can
+// put one on hold; post_request_message enforces both again under a row lock.
+export async function postRequestMessage(
+  input: { requestId: string; body: string; askForInfo: boolean },
+  workspaceId: string,
+  author: { id: string; name: string; isStaff: boolean },
+) {
+  assertWorkspaceMutable(workspaceId);
+  const client = requireSupabaseAdminClient();
+  const askForInfo = author.isStaff && input.askForInfo;
+
+  const { data, error } = await client.rpc("post_request_message", {
+    target_workspace_id: workspaceId,
+    target_request_id: input.requestId,
+    target_author_id: author.id,
+    target_author_name: author.name,
+    target_body: input.body,
+    target_from_staff: author.isStaff,
+    target_ask_for_info: askForInfo,
+  });
+  requireNoError(error, "Post request message");
+
+  const [result] = (data ?? []) as SupabaseRow[];
+  if (!result) throw new PublicError(askForInfo ? REQUEST_ALREADY_REVIEWED_MESSAGE : "Request not found.");
+
+  // The message is saved. A failure from here on must not look like a failed send, or
+  // the author would post it twice.
+  const ownerId = result.owner_user_id ? asString(result.owner_user_id) : undefined;
+  // Only the person reporting the issue. An admin asking "is it leaking?" is not a report.
+  const hazard = author.id === ownerId && mentionsHazard(input.body);
+  // On its own and first, so no activity or notification failure can skip it.
+  if (hazard && isOpenRequest(asString(result.next_status) as RequestStatus)) {
+    await raiseTriageForHazard(client, input.requestId, workspaceId);
+  }
+
+  try {
+    if (result.next_status !== result.previous_status) {
+      // Records that the hold changed, never what was said.
+      await addActivity(client, {
+        workspaceId,
+        requestId: input.requestId,
+        action: askForInfo ? "More information requested" : "Information provided",
+        actor: author.name,
+        details: askForInfo ? "Waiting for the requester to reply." : "Returned to the review queue.",
+      });
+    }
+
+    if (author.id !== ownerId) {
+      await notifyRequesterOfMessage(client, {
+        workspaceId,
+        requestId: input.requestId,
+        requesterUserId: ownerId,
+        actorName: author.name,
+        askForInfo,
+      });
+    } else {
+      const { data: ticket, error: ticketError } = await client
+        .from("tickets")
+        .select("id, assignee_user_id")
+        .eq("workspace_id", workspaceId)
+        .eq("request_id", input.requestId)
+        .maybeSingle();
+      requireNoError(ticketError, "Get ticket for message");
+      const row = ticket as SupabaseRow | null;
+      await notifyStaffOfMessage(client, {
+        workspaceId,
+        requestId: input.requestId,
+        ticketId: row ? asString(row.id) : undefined,
+        assigneeUserId: row?.assignee_user_id ? asString(row.assignee_user_id) : undefined,
+        actorName: author.name,
+        actorUserId: author.id,
+        hazard,
+      });
+    }
+  } catch (followUpError) {
+    captureOperationalError(followUpError, { area: "request_message_follow_up" });
+  }
+}
+
+// Replies never go through triage, so the safety floor is applied to them here. The
+// raise is a new result rather than an edit, which keeps the original on record and
+// makes any review page that is already open out of date (see requireCurrentTriage).
+// Only for undecided requests: once there is a ticket, its priority is the admin's.
+async function raiseTriageForHazard(client: SupabaseClient, requestId: string, workspaceId: string) {
+  try {
+    const triage = await getLatestTriage(client, requestId, workspaceId);
+    if (!triage || priorityRank(triage.priority) >= priorityRank("high")) return;
+
+    const { error } = await client.from("ai_triage_results").insert(
+      triageToRow({
+        ...triage,
+        id: await nextEntityId(client, "TRI", workspaceId),
+        priority: "high",
+        priorityReasoning: `A reply mentioned a possible safety hazard, so this was raised from ${triage.priority} to high. Earlier reasoning: ${triage.priorityReasoning}`,
+        createdAt: now(),
+      })
+    );
+    requireNoError(error, "Raise triage priority");
+
+    await addActivity(client, {
+      workspaceId,
+      requestId,
+      action: "Priority raised",
+      actor: "System",
+      details: `Raised from ${triage.priority} to high because a reply mentioned a possible safety hazard.`,
+    });
+  } catch (error) {
+    captureOperationalError(error, { area: "reply_hazard" });
+  }
+}
+
+async function listLinkedRequests(client: SupabaseClient, ticketId: string, workspaceId: string): Promise<(LinkedRequest & { requesterUserId?: string })[]> {
+  const { data, error } = await client
+    .from("requests")
+    .select("id, description, contact_name, requester_user_id")
+    .eq("workspace_id", workspaceId)
+    .eq("status", "duplicate")
+    .eq("duplicate_of_ticket_id", ticketId)
+    .order("created_at", { ascending: false });
+  requireNoError(error, "List linked requests");
+  return ((data ?? []) as SupabaseRow[]).map((row) => ({
+    id: asString(row.id),
+    description: asString(row.description),
+    contactName: asString(row.contact_name),
+    requesterUserId: row.requester_user_id ? asString(row.requester_user_id) : undefined,
+  }));
+}
+
+// Keeps the people whose request was closed as a duplicate up to date on the ticket
+// they cannot open. Best-effort, like every notification.
+async function notifyLinkedRequesters(client: SupabaseClient, ticket: TicketRecord, toStatus: TicketStatus, actor: { id?: string; name: string }) {
+  try {
+    const recipients = new Map<string, string>();
+    for (const request of await listLinkedRequests(client, ticket.id, ticket.workspaceId)) {
+      const userId = request.requesterUserId;
+      // The ticket's own requester already gets the ticket notification.
+      if (!userId || userId === actor.id || userId === ticket.requesterUserId || recipients.has(userId)) continue;
+      recipients.set(userId, request.id);
+    }
+    await notifyDuplicateStatusChanged(client, {
+      workspaceId: ticket.workspaceId,
+      toStatus,
+      actorName: actor.name,
+      recipients: [...recipients].map(([userId, requestId]) => ({ userId, requestId })),
+    });
+  } catch (error) {
+    captureOperationalError(error, { area: "duplicate_follow_up" });
+  }
 }
 
 export async function getVisibleRequestAttachment(attachmentId: string, requesterUserId: string | undefined, workspaceId = DEMO_WORKSPACE_ID) {
@@ -1147,7 +1484,7 @@ export async function getTicketDetail(ticketId: string, requesterUserId?: string
   if (!data) return undefined;
 
   const ticket = ticketFromRow(data as SupabaseRow);
-  const [{ data: activityData, error: activityError }, { data: notesData, error: notesError }, triage, attachments, candidates] = await Promise.all([
+  const [{ data: activityData, error: activityError }, { data: notesData, error: notesError }, triage, attachments, candidates, messages, linkedRequests] = await Promise.all([
     client.from("ticket_activity").select("*").eq("workspace_id", workspaceId).eq("ticket_id", ticket.id).order("created_at", { ascending: false }),
     // Internal notes are for admins and owners. A requester-scoped read never loads them.
     requesterUserId
@@ -1158,6 +1495,9 @@ export async function getTicketDetail(ticketId: string, requesterUserId?: string
     ticket.requestId ? listRequestAttachmentsFromClient(client, ticket.requestId, workspaceId) : [],
     // A requester may only open their own tickets, so those are all they are matched against.
     fetchSimilarityCandidates(client, workspaceId, requesterUserId),
+    ticket.requestId ? listRequestMessages(client, ticket.requestId, workspaceId) : [],
+    // Other people's requests, so a requester-scoped read never loads them.
+    requesterUserId ? [] : listLinkedRequests(client, ticket.id, workspaceId),
   ]);
   requireNoError(activityError, "Get ticket activity");
   requireNoError(notesError, "Get ticket notes");
@@ -1165,26 +1505,20 @@ export async function getTicketDetail(ticketId: string, requesterUserId?: string
 
   return {
     ticket,
-    // What the AI originally suggested. The ticket's own priority can differ once an
-    // admin overrides it at approval or edits it later, while priorityReasoning still
-    // argues for this one.
-    aiPriority: triage?.priority,
+    // What triage suggested. The ticket's own priority can differ once an admin
+    // overrides it at approval or edits it later, while priorityReasoning still argues
+    // for this one.
+    suggestedPriority: triage?.priority,
+    // Undefined for a ticket made without a triage.
+    triageSource: triage?.source,
     summaryEdited: triageSummaryEdited(triage?.summary, ticket.triageSummary),
     activity: ((activityData ?? []) as SupabaseRow[]).map(activityFromRow),
     notes: ((notesData ?? []) as SupabaseRow[]).map(noteFromRow),
     attachments,
+    messages,
+    linkedRequests,
     similarTickets,
-    // A ticket made without an AI triage has nothing stored to anchor the meter to.
-    confidence: triage
-      ? triageConfidenceInput(triage)
-      : { seed: `${ticket.id}:${ticket.department}`, similarCount: similarTickets.length },
   };
-}
-
-export async function getSimilarTickets(text: string, department?: Department, workspaceId = DEMO_WORKSPACE_ID) {
-  const client = getSupabaseAdminClient();
-  if (!client) return [];
-  return rankSimilarTickets(await fetchSimilarityCandidates(client, workspaceId), text, undefined, department);
 }
 
 // Backs the global search palette. `term` must already be sanitized by
@@ -1214,7 +1548,10 @@ export async function searchTickets(term: string, requesterUserId: string | unde
   }));
 }
 
-export async function findReusableTriageDraft(input: RequestSubmission, workspaceId = DEMO_WORKSPACE_ID): Promise<TriageDraft | undefined> {
+// Saves a model call when someone sends the same request again. Only their own drafts
+// are reused, so nobody reads reasoning written for someone else, and only AI drafts,
+// so an identical request after an outage goes back to the AI.
+export async function findReusableTriageDraft(input: RequestSubmission, requesterUserId: string, workspaceId: string): Promise<TriageDraft | undefined> {
   const client = getSupabaseAdminClient();
   if (!client) return undefined;
 
@@ -1222,6 +1559,7 @@ export async function findReusableTriageDraft(input: RequestSubmission, workspac
     .from("requests")
     .select("id")
     .eq("workspace_id", workspaceId)
+    .eq("requester_user_id", requesterUserId)
     .eq("description", input.description)
     .eq("location", input.location)
     .eq("urgency_note", input.urgencyNote)
@@ -1232,9 +1570,21 @@ export async function findReusableTriageDraft(input: RequestSubmission, workspac
 
   if (!data) return undefined;
 
-  const triage = await getLatestTriage(client, asString((data as SupabaseRow).id), workspaceId);
-  if (!triage) return undefined;
+  // The first result, not the latest: a later one was raised by a reply on that
+  // request, which says nothing about this one.
+  const { data: triageData, error: triageError } = await client
+    .from("ai_triage_results")
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .eq("request_id", asString((data as SupabaseRow).id))
+    .eq("source", "groq")
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  requireNoError(triageError, "Get reusable triage");
+  if (!triageData) return undefined;
 
+  const triage = triageFromRow(triageData as SupabaseRow);
   return {
     source: triage.source,
     title: triage.title,
@@ -1243,12 +1593,13 @@ export async function findReusableTriageDraft(input: RequestSubmission, workspac
     department: triage.department,
     summary: triage.summary,
     priorityReasoning: triage.priorityReasoning,
-    similarTicketIds: triage.similarTicketIds,
+    similarTicketIds: [],
   };
 }
 
 export async function approveRequest(input: {
   requestId: string;
+  triageId: string;
   title: string;
   priority: Priority;
   department: Department;
@@ -1282,9 +1633,10 @@ export async function approveRequest(input: {
   // A rejected or duplicate request stays decided. "approved" with no ticket is an
   // approval whose ticket insert failed, which a retry is allowed to finish.
   const request = requestFromRow(requestData as SupabaseRow);
-  if (request.status !== "needs-review" && request.status !== "approved") {
+  if (!isOpenRequest(request.status) && request.status !== "approved") {
     throw new PublicError(REQUEST_ALREADY_REVIEWED_MESSAGE);
   }
+  if (triage.id !== input.triageId) throw new PublicError(REQUEST_TRIAGE_CHANGED_MESSAGE);
 
   // Checked before anything is written, so a bad assignee cannot leave the request
   // approved with no ticket behind it.
@@ -1313,14 +1665,15 @@ export async function approveRequest(input: {
     updatedAt: timestamp,
   };
 
-  // Only while the status is still the one read above, so a reject or duplicate that
-  // lands in between wins instead of leaving a rejected request with a ticket.
+  // Only while the request is still undecided (or is the unfinished approval read
+  // above), so a reject or duplicate that lands in between wins instead of leaving a
+  // rejected request with a ticket. A reply moving it out of needs-info does not block.
   const { data: updatedRequest, error: updateError } = await client
     .from("requests")
     .update({ status: "approved", reviewed_at: timestamp })
     .eq("workspace_id", workspaceId)
     .eq("id", request.id)
-    .eq("status", request.status)
+    .in("status", request.status === "approved" ? ["approved"] : [...openRequestStatuses])
     .select("id")
     .maybeSingle();
   requireNoError(updateError, "Approve request");
@@ -1380,19 +1733,22 @@ export async function approveRequest(input: {
   return ticket;
 }
 
-export async function rejectRequest(requestId: string, workspaceId = DEMO_WORKSPACE_ID, actor?: { id: string; name: string }) {
+export async function rejectRequest(input: { requestId: string; triageId: string; note: string }, workspaceId = DEMO_WORKSPACE_ID, actor?: { id: string; name: string }) {
+  const { requestId, note } = input;
   assertWorkspaceMutable(workspaceId);
   const client = requireSupabaseAdminClient();
+  await requireCurrentTriage(client, requestId, workspaceId, input.triageId);
   const timestamp = now();
 
   const { data, error } = await client
     .from("requests")
-    .update({ status: "rejected", reviewed_at: timestamp })
+    // The reason is saved with the status, so a request is never rejected without one.
+    .update({ status: "rejected", decision_note: note, reviewed_at: timestamp })
     .eq("workspace_id", workspaceId)
     .eq("id", requestId)
     // Only an undecided request can be rejected. Without this an approved request
     // could be flipped to rejected while its ticket lived on.
-    .eq("status", "needs-review")
+    .in("status", [...openRequestStatuses])
     .select("id, requester_user_id")
     .maybeSingle();
   requireNoError(error, "Reject request");
@@ -1404,7 +1760,7 @@ export async function rejectRequest(requestId: string, workspaceId = DEMO_WORKSP
       requestId,
       action: "Request rejected",
       actor: actor?.name || "Admin",
-      details: "Request rejected during human review.",
+      details: `Request rejected during human review. Note: ${note}`,
       createdAt: timestamp,
     }),
     notifyRequestDecision(client, {
@@ -1418,11 +1774,15 @@ export async function rejectRequest(requestId: string, workspaceId = DEMO_WORKSP
   ]);
 }
 
-export async function markDuplicate(requestId: string, duplicateOfTicketId: string, workspaceId = DEMO_WORKSPACE_ID, actor?: { id: string; name: string }) {
+export async function markDuplicate(input: { requestId: string; triageId: string; duplicateOfTicketId: string }, workspaceId = DEMO_WORKSPACE_ID, actor?: { id: string; name: string }) {
+  const { requestId, duplicateOfTicketId } = input;
   assertWorkspaceMutable(workspaceId);
   const client = requireSupabaseAdminClient();
   const timestamp = now();
-  await requireWorkspaceTicket(client, duplicateOfTicketId, workspaceId);
+  await Promise.all([
+    requireWorkspaceTicket(client, duplicateOfTicketId, workspaceId),
+    requireCurrentTriage(client, requestId, workspaceId, input.triageId),
+  ]);
 
   const { data, error } = await client
     .from("requests")
@@ -1430,7 +1790,7 @@ export async function markDuplicate(requestId: string, duplicateOfTicketId: stri
     .eq("workspace_id", workspaceId)
     .eq("id", requestId)
     // Same rule as rejecting: only an undecided request can be closed as a duplicate.
-    .eq("status", "needs-review")
+    .in("status", [...openRequestStatuses])
     .select("id, requester_user_id")
     .maybeSingle();
   requireNoError(error, "Mark request duplicate");
@@ -1475,6 +1835,7 @@ export function ticketStatusTimestamps(
 
 export async function updateTicket(input: {
   ticketId: string;
+  expectedUpdatedAt: string;
   status: TicketStatus;
   priority: Priority;
   department: Department;
@@ -1489,6 +1850,8 @@ export async function updateTicket(input: {
   if (!data) throw new Error("Ticket not found.");
 
   const ticket = ticketFromRow(data as SupabaseRow);
+  if (ticket.updatedAt !== input.expectedUpdatedAt) throw new PublicError(TICKET_CHANGED_MESSAGE);
+
   const timestamp = now();
   const changes: string[] = [];
   const statusChanged = ticket.status !== input.status;
@@ -1520,23 +1883,6 @@ export async function updateTicket(input: {
     changes.push("Resolution notes updated.");
   }
 
-  if (input.note) {
-    // The note itself is stored in ticket_notes, which only admins and owners read.
-    // The activity feed is shown to the requester too, so it records that a note was
-    // added and never what it says.
-    changes.push(INTERNAL_NOTE_ACTIVITY_TEXT);
-    const note: TicketNoteRecord = {
-      id: await nextEntityId(client, "NOTE", workspaceId),
-      workspaceId,
-      ticketId: ticket.id,
-      actor,
-      body: input.note,
-      createdAt: timestamp,
-    };
-    const { error: noteError } = await client.from("ticket_notes").insert(noteToRow(note));
-    requireNoError(noteError, "Add ticket note");
-  }
-
   const { data: updatedData, error: updateError } = await client
     .from("tickets")
     .update({
@@ -1551,10 +1897,39 @@ export async function updateTicket(input: {
     })
     .eq("workspace_id", workspaceId)
     .eq("id", ticket.id)
+    // The check above reads, this one decides: of two saves racing from the same
+    // version, only the first still matches.
+    .eq("updated_at", ticket.updatedAt)
     .select("*")
     .maybeSingle();
   requireNoError(updateError, "Update ticket");
-  if (!updatedData) throw new Error("Ticket not found.");
+  if (!updatedData) throw new PublicError(TICKET_CHANGED_MESSAGE);
+
+  // Written only after the save is accepted, so a refused save or a double-click
+  // never leaves a note behind. If the note fails, the ticket change is still logged
+  // and announced below before the admin is told.
+  let noteFailed = false;
+  if (input.note) {
+    try {
+      const note: TicketNoteRecord = {
+        id: await nextEntityId(client, "NOTE", workspaceId),
+        workspaceId,
+        ticketId: ticket.id,
+        actor,
+        body: input.note,
+        createdAt: timestamp,
+      };
+      const { error: noteError } = await client.from("ticket_notes").insert(noteToRow(note));
+      requireNoError(noteError, "Add ticket note");
+      // The note itself is stored in ticket_notes, which only admins and owners read.
+      // The activity feed is shown to the requester too, so it records that a note was
+      // added and never what it says.
+      changes.push(INTERNAL_NOTE_ACTIVITY_TEXT);
+    } catch (error) {
+      noteFailed = true;
+      captureOperationalError(error, { area: "ticket_note" });
+    }
+  }
 
   await Promise.all([
     changes.length > 0
@@ -1579,6 +1954,7 @@ export async function updateTicket(input: {
           actorUserId,
         })
       : undefined,
+    statusChanged ? notifyLinkedRequesters(client, ticket, input.status, { id: actorUserId, name: actor }) : undefined,
     assignee
       ? notifyTicketAssigned(client, {
           workspaceId,
@@ -1591,6 +1967,7 @@ export async function updateTicket(input: {
       : undefined,
   ]);
 
+  if (noteFailed) throw new PublicError(TICKET_NOTE_FAILED_MESSAGE);
   return ticketFromRow(updatedData as SupabaseRow);
 }
 
@@ -1719,12 +2096,12 @@ function buildResolutionTrend(tickets: TicketRecord[]) {
 
 // The columns similarity scoring reads. A full ticket row qualifies, so a caller that
 // already holds the workspace's tickets can pass them straight in.
-type SimilarityCandidate = Pick<TicketRecord, "id" | "requestId" | "title" | "description" | "location" | "category" | "department" | "status" | "priority">;
+type SimilarityCandidate = Pick<TicketRecord, "id" | "requestId" | "title" | "description" | "location" | "department" | "status" | "priority">;
 
 async function fetchSimilarityCandidates(client: SupabaseClient, workspaceId: string, requesterUserId?: string): Promise<SimilarityCandidate[]> {
   let query = client
     .from("tickets")
-    .select("id, request_id, title, description, location, category, department, status, priority")
+    .select("id, request_id, title, description, location, department, status, priority")
     .eq("workspace_id", workspaceId);
   if (requesterUserId) {
     query = query.eq("requester_user_id", requesterUserId);
@@ -1738,7 +2115,6 @@ async function fetchSimilarityCandidates(client: SupabaseClient, workspaceId: st
     title: asString(row.title),
     description: asString(row.description),
     location: asString(row.location),
-    category: asString(row.category),
     department: asDepartment(row.department),
     status: asTicketStatus(row.status),
     priority: asPriority(row.priority),
@@ -1748,14 +2124,7 @@ async function fetchSimilarityCandidates(client: SupabaseClient, workspaceId: st
 // PostgREST carries an in() list in the URL, so a long review queue is read in slices.
 const REQUEST_ID_FILTER_CHUNK = 100;
 
-async function selectByRequestIds(
-  client: SupabaseClient,
-  table: "ai_triage_results" | "request_attachments",
-  requestIds: string[],
-  workspaceId: string,
-  ascending: boolean,
-  context: string,
-) {
+async function selectByRequestIds(client: SupabaseClient, requestIds: string[], workspaceId: string) {
   const slices: string[][] = [];
   for (let start = 0; start < requestIds.length; start += REQUEST_ID_FILTER_CHUNK) {
     slices.push(requestIds.slice(start, start + REQUEST_ID_FILTER_CHUNK));
@@ -1763,14 +2132,44 @@ async function selectByRequestIds(
 
   const results = await Promise.all(
     slices.map((slice) =>
-      client.from(table).select("*").eq("workspace_id", workspaceId).in("request_id", slice).order("created_at", { ascending })
+      client.from("ai_triage_results").select("*").eq("workspace_id", workspaceId).in("request_id", slice).order("created_at", { ascending: false })
     )
   );
   return results.flatMap(({ data, error }) => {
-    requireNoError(error, context);
+    requireNoError(error, "List review triage results");
     return (data ?? []) as SupabaseRow[];
   });
 }
+
+// Words too common to say two reports are about the same thing. Each word is checked
+// as written and as a stem, so "build" also covers "building".
+const COMMON_WORDS = new Set(
+  (
+    "the and for are was has had not but with from that this they them their there here our your you can cannot could would should will " +
+    "have been does did its into out off when while where which who what why how all any some one now just very also then than again after before " +
+    "please help need issue problem request report team room build area near work"
+  ).split(" ")
+);
+
+// Groups simple word forms, so "leaking" and "leaks" both match "leak".
+function wordStem(word: string) {
+  const stem = word.replace(/(?:ing|ed|s)$/, "");
+  return stem.length >= 3 ? stem : word;
+}
+
+// The distinctive words in a text, keyed by stem, each with the word as it was written.
+function distinctiveWords(text: string) {
+  const words = new Map<string, string>();
+  for (const word of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+    if (word.length < 3) continue;
+    const stem = wordStem(word);
+    if (!COMMON_WORDS.has(word) && !COMMON_WORDS.has(stem) && !words.has(stem)) words.set(stem, word);
+  }
+  return words;
+}
+
+// One shared word is usually a coincidence.
+const MIN_SHARED_WORDS = 2;
 
 function rankSimilarTickets(
   tickets: SimilarityCandidate[],
@@ -1778,33 +2177,29 @@ function rankSimilarTickets(
   excludeId?: string,
   preferredDepartment?: Department,
 ): SimilarTicket[] {
-  const tokens = new Set(
-    text
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((token) => token.length > 2)
-  );
+  const words = distinctiveWords(text);
+  if (words.size < MIN_SHARED_WORDS) return [];
 
   return tickets
     .filter((ticket) => ticket.id !== excludeId && ticket.requestId !== excludeId)
     .map((ticket) => {
-      const haystack = `${ticket.title} ${ticket.description} ${ticket.location} ${ticket.category}`.toLowerCase();
-      let score = 0;
-      for (const token of tokens) {
-        if (haystack.includes(token)) score += 1;
-      }
-      if (preferredDepartment && ticket.department === preferredDepartment) score += 2;
-      return { ticket, score };
+      const ticketWords = distinctiveWords(`${ticket.title} ${ticket.description} ${ticket.location}`);
+      const shared = [...words].filter(([stem]) => ticketWords.has(stem)).map(([, word]) => word);
+      return { ticket, shared };
     })
-    .filter((item) => item.score > 1)
-    .sort((a, b) => b.score - a.score)
+    // The department never makes a match. It only breaks a tie between real ones.
+    .filter(({ shared }) => shared.length >= MIN_SHARED_WORDS)
+    .sort((a, b) =>
+      b.shared.length - a.shared.length ||
+      Number(b.ticket.department === preferredDepartment) - Number(a.ticket.department === preferredDepartment)
+    )
     .slice(0, 4)
-    .map(({ ticket }) => ({
+    .map(({ ticket, shared }) => ({
       id: ticket.id,
       title: ticket.title,
       status: ticket.status,
       priority: ticket.priority,
       department: ticket.department,
-      reason: ticket.department === preferredDepartment ? "Same department with matching request terms." : "Matching location, category, or issue terms.",
+      reason: `Both mention: ${shared.slice(0, 3).join(", ")}`,
     }));
 }

@@ -234,6 +234,8 @@ describe("foreign-key covering indexes", () => {
     "create index if not exists ai_triage_results_workspace_department_idx on ai_triage_results (workspace_id, department);",
     "create index if not exists notifications_workspace_id_idx on notifications (workspace_id);",
     "create index if not exists request_attachments_request_id_idx on request_attachments (request_id);",
+    "create index if not exists request_messages_request_id_idx on request_messages (request_id);",
+    "create index if not exists request_messages_author_user_id_idx on request_messages (author_user_id) where author_user_id is not null;",
     "create index if not exists ticket_activity_request_id_idx on ticket_activity (request_id);",
     "create index if not exists ticket_activity_workspace_request_idx on ticket_activity (workspace_id, request_id);",
     "create index if not exists ticket_activity_workspace_ticket_idx on ticket_activity (workspace_id, ticket_id);",
@@ -380,13 +382,13 @@ describe("ticket updates", () => {
   // The stored reasoning argues for the AI's priority. Once an admin picks a different
   // one, the ticket page has to say so or the badge and the reasoning contradict.
   it("flags AI reasoning that no longer matches the ticket priority", () => {
-    const detailSource = storeSource.slice(storeSource.indexOf("export async function getTicketDetail("), storeSource.indexOf("export async function getSimilarTickets("));
+    const detailSource = storeSource.slice(storeSource.indexOf("export async function getTicketDetail("), storeSource.indexOf("export async function searchTickets("));
     const pageSource = readFileSync(new URL("../app/tickets/[id]/page.tsx", import.meta.url), "utf8");
 
     expect(detailSource).toContain("ticket.requestId ? getLatestTriage(client, ticket.requestId, workspaceId) : undefined,");
-    expect(detailSource).toContain("aiPriority: triage?.priority,");
-    expect(pageSource).toContain("{aiPriority && aiPriority !== ticket.priority ? (");
-    expect(pageSource).toContain("AI suggested {aiPriority} priority. This ticket is now {ticket.priority}, so the reasoning above describes the original suggestion.");
+    expect(detailSource).toContain("suggestedPriority: triage?.priority,");
+    expect(pageSource).toContain("{suggestedPriority && suggestedPriority !== ticket.priority ? (");
+    expect(pageSource).toContain("Triage suggested {suggestedPriority} priority. This ticket is now {ticket.priority}, so the reasoning above describes the original suggestion.");
   });
 
   // The summary under "AI triage summary" is whatever the admin saved at approval,

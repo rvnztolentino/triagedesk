@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requestSubmissionSchema, reviewApprovalSchema, ticketUpdateSchema, userRoleUpdateSchema, workspaceDepartmentCreateSchema, workspaceDepartmentDeleteSchema, workspaceSlugSchema, globalSearchQuerySchema, type GlobalSearchTicket, type NotificationView } from "@/lib/schema";
+import { duplicateReviewSchema, requestMessageSchema, requestRejectionSchema, requestSubmissionSchema, reviewApprovalSchema, ticketUpdateSchema, userRoleUpdateSchema, workspaceDepartmentCreateSchema, workspaceDepartmentDeleteSchema, workspaceSlugSchema, globalSearchQuerySchema, type GlobalSearchTicket, type NotificationView } from "@/lib/schema";
 import {
   assertRealUser,
   clearSessionCookies,
@@ -24,17 +24,19 @@ import { ZodError } from "zod";
 import { type ActionState, PublicError } from "@/lib/errors";
 import { captureOperationalError } from "@/lib/monitoring";
 import { assertSameOriginRequest, enforceRateLimit, requestIdentity, RateLimitError } from "@/lib/security";
-import { runTriage } from "@/lib/triage";
+import { applySafetyFloor, runTriage } from "@/lib/triage";
 import {
+  announceRequest,
   approveRequest,
   createRequest,
   createRequestAttachment,
   createWorkspaceDepartment,
   deleteWorkspaceDepartment,
+  discardRequest,
   findReusableTriageDraft,
-  getSimilarTickets,
   listDepartments,
   markDuplicate,
+  postRequestMessage,
   rejectRequest,
   resetWorkspaceData,
   saveTriageResult,
@@ -304,12 +306,12 @@ async function removeUploadedAttachments(paths: string[]) {
   }
 }
 
-async function saveRequestAttachment(file: File, workspaceId: string, requestId: string) {
+async function saveRequestAttachment(file: File, workspaceId: string, uploadId: string) {
   const client = requireSupabaseAdminClient();
   const bucket = requestAttachmentBucket();
   const fileName = sanitizeFileName(file.name);
   const extension = fileExtension(fileName);
-  const storagePath = `${workspaceId}/requests/${requestId}/${crypto.randomUUID()}-${fileName}`;
+  const storagePath = `${workspaceId}/requests/${uploadId}/${crypto.randomUUID()}-${fileName}`;
   const { error } = await client.storage.from(bucket).upload(storagePath, await file.arrayBuffer(), {
     contentType: file.type || allowedAttachmentTypes.get(extension) || "application/octet-stream",
     upsert: false,
@@ -325,6 +327,21 @@ async function saveRequestAttachment(file: File, workspaceId: string, requestId:
     contentType: file.type || allowedAttachmentTypes.get(extension) || "application/octet-stream",
     sizeBytes: file.size,
   };
+}
+
+// Uploads a submission's files together, all or nothing: if any fails, the ones that
+// made it are removed. Runs before the request exists, so a slow or interrupted upload
+// cannot leave a request behind with no triage.
+async function uploadRequestAttachments(files: File[], workspaceId: string) {
+  const uploadId = crypto.randomUUID();
+  const results = await Promise.allSettled(files.map((file) => saveRequestAttachment(file, workspaceId, uploadId)));
+  const uploads = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure) {
+    await removeUploadedAttachments(uploads.map((upload) => upload.storagePath));
+    throw failure.reason;
+  }
+  return uploads;
 }
 
 export async function submitRequestAction(
@@ -351,35 +368,32 @@ export async function submitRequestAction(
     if (attachments.length > 0) assertRealUser(user);
     await enforceRequestSubmissionLimits(user.id, workspace.id, attachments);
     await enforceDemoTriageBudget(user);
-    // Three independent reads ahead of the model call, so they share one wait.
-    const [departments, similarTickets, reusableTriage] = await Promise.all([
+    // Two independent reads ahead of the model call, so they share one wait.
+    const [departments, reusableTriage] = await Promise.all([
       listDepartments(workspace.id),
-      getSimilarTickets(`${input.description} ${input.location} ${input.urgencyNote}`, undefined, workspace.id),
-      findReusableTriageDraft(input, workspace.id),
+      findReusableTriageDraft(input, user.id, workspace.id),
     ]);
-    const triage = reusableTriage
-      ? {
-          ...reusableTriage,
-          similarTicketIds: similarTickets.slice(0, 3).map((ticket) => ticket.id),
-        }
-      : await runTriage({ ...input, similarTickets, departments });
-    const request = await createRequest(input, user, workspace.id);
-    const uploadedPaths: string[] = [];
-    for (const attachment of attachments) {
-      const upload = await saveRequestAttachment(attachment, workspace.id, request.id);
-      uploadedPaths.push(upload.storagePath);
-      try {
+    const triage = reusableTriage ? applySafetyFloor(reusableTriage, input) : await runTriage({ ...input, departments });
+    const uploads = await uploadRequestAttachments(attachments, workspace.id);
+    let requestId: string | undefined;
+    try {
+      const request = await createRequest(input, user, workspace.id);
+      requestId = request.id;
+      for (const upload of uploads) {
         await createRequestAttachment(request.id, upload, workspace.id);
-      } catch (error) {
-        await removeUploadedAttachments(uploadedPaths);
-        throw error;
       }
+      await saveTriageResult(request.id, triage, workspace.id);
+      await announceRequest(request, user);
+      destination = requestReceivedHref(workspaceSlug, request.id);
+    } catch (error) {
+      // Files go only once nothing can still point at them.
+      const removed = requestId ? await discardRequest(requestId, workspace.id) : true;
+      if (removed) await removeUploadedAttachments(uploads.map((upload) => upload.storagePath));
+      throw error;
     }
-    await saveTriageResult(request.id, triage, workspace.id);
 
     revalidatePath(scopedWorkspaceHref(workspaceSlug, "/"));
     revalidatePath(scopedWorkspaceHref(workspaceSlug, "/review"));
-    destination = requestReceivedHref(workspaceSlug, request.id);
   } catch (error) {
     captureOperationalError(error, { area: "submit_request" });
     return { error: actionErrorMessage(error) };
@@ -400,6 +414,7 @@ export async function approveRequestAction(_prevState: ActionState, formData: Fo
     await enforceDemoMutationBudget(user);
     const input = reviewApprovalSchema.parse({
       requestId: formText(formData, "requestId"),
+      triageId: formText(formData, "triageId"),
       title: formText(formData, "title"),
       priority: formText(formData, "priority"),
       department: formText(formData, "department"),
@@ -428,7 +443,12 @@ export async function rejectRequestAction(_prevState: ActionState, formData: For
     assertWorkspaceMutable(workspace.id);
     await enforceAdminMutationLimit("request_reject_user_hour", user?.id, workspace.id, 60, "Too many rejections. Try again later.");
     await enforceDemoMutationBudget(user);
-    await rejectRequest(formText(formData, "requestId"), workspace.id, { id: user.id, name: user.displayName || "An admin" });
+    const input = requestRejectionSchema.parse({
+      requestId: formText(formData, "requestId"),
+      triageId: formText(formData, "triageId"),
+      note: formText(formData, "note"),
+    });
+    await rejectRequest(input, workspace.id, { id: user.id, name: user.displayName || "An admin" });
 
     revalidatePath(scopedWorkspaceHref(workspaceSlug, "/"));
     revalidatePath(scopedWorkspaceHref(workspaceSlug, "/review"));
@@ -448,7 +468,12 @@ export async function markDuplicateAction(_prevState: ActionState, formData: For
     assertWorkspaceMutable(workspace.id);
     await enforceAdminMutationLimit("request_mark_duplicate_user_hour", user?.id, workspace.id, 60, "Too many actions. Try again later.");
     await enforceDemoMutationBudget(user);
-    await markDuplicate(formText(formData, "requestId"), formText(formData, "duplicateOfTicketId"), workspace.id, { id: user.id, name: user.displayName || "An admin" });
+    const input = duplicateReviewSchema.parse({
+      requestId: formText(formData, "requestId"),
+      triageId: formText(formData, "triageId"),
+      duplicateOfTicketId: formText(formData, "duplicateOfTicketId"),
+    });
+    await markDuplicate(input, workspace.id, { id: user.id, name: user.displayName || "An admin" });
 
     revalidatePath(scopedWorkspaceHref(workspaceSlug, "/"));
     revalidatePath(scopedWorkspaceHref(workspaceSlug, "/review"));
@@ -458,6 +483,39 @@ export async function markDuplicateAction(_prevState: ActionState, formData: For
     return { error: actionErrorMessage(error) };
   }
   redirect(destination);
+}
+
+// Posts to a request's conversation. Any member can call it: postRequestMessage limits
+// a requester to their own request and ignores askForInfo from anyone but staff.
+export async function postRequestMessageAction(formData: FormData): Promise<ActionState> {
+  try {
+    await requireTrustedActionRequest();
+    const { access: { workspace, user, membership } } = await requireActionWorkspace(formData);
+    assertWorkspaceMutable(workspace.id);
+    await enforceDemoMutationBudget(user);
+    await enforceRateLimit({
+      scope: "request_message_user_hour",
+      keyParts: [user.id, workspace.id],
+      limit: 30,
+      windowSeconds: 60 * 60,
+      message: "Too many messages. Try again later.",
+    });
+    const input = requestMessageSchema.parse({
+      requestId: formText(formData, "requestId"),
+      body: formText(formData, "body"),
+      askForInfo: formText(formData, "askForInfo") === "true",
+    });
+    const isStaff = isWorkspaceAdmin(membership.role);
+    await postRequestMessage(input, workspace.id, { id: user.id, name: user.displayName || (isStaff ? "An admin" : "Requester"), isStaff });
+
+    // The conversation shows on the request, review, and ticket pages, and a hold
+    // changes the queue and the dashboard count.
+    revalidatePath("/", "layout");
+    return {};
+  } catch (error) {
+    captureOperationalError(error, { area: "request_message" });
+    return { error: actionErrorMessage(error) };
+  }
 }
 
 export async function updateTicketAction(_prevState: ActionState, formData: FormData): Promise<ActionState> {
@@ -470,6 +528,7 @@ export async function updateTicketAction(_prevState: ActionState, formData: Form
     await enforceDemoMutationBudget(user);
     const input = ticketUpdateSchema.parse({
       ticketId: formText(formData, "ticketId"),
+      expectedUpdatedAt: formText(formData, "expectedUpdatedAt"),
       status: formText(formData, "status"),
       priority: formText(formData, "priority"),
       department: formText(formData, "department"),

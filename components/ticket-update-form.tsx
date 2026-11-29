@@ -1,18 +1,23 @@
 "use client";
 
-import { useActionState } from "react";
+import { startTransition, useActionState } from "react";
 import { AlertTriangle, MessageSquare } from "lucide-react";
 import { updateTicketAction } from "@/app/actions";
 import { CharLimitedTextarea } from "@/components/char-limited-textarea";
+import { SubmitButton } from "@/components/submit-button";
 import { sentenceCase } from "@/lib/format";
 import { priorities, ticketStatuses, type DepartmentRecord, type Priority } from "@/lib/schema";
 import type { ActionState } from "@/lib/errors";
 
 const initialState: ActionState = {};
 
+// Render this with `key={updatedAt}`. The fields are uncontrolled, so without a remount
+// a refresh would pair old field values with the new version and defeat the check that
+// stops one admin overwriting another. The remount also clears the note after a save.
 export function TicketUpdateForm({
   workspaceSlug,
   ticketId,
+  updatedAt,
   status,
   priority,
   department,
@@ -23,6 +28,7 @@ export function TicketUpdateForm({
 }: {
   workspaceSlug?: string;
   ticketId: string;
+  updatedAt: string;
   status: string;
   priority: Priority;
   department: string;
@@ -31,10 +37,19 @@ export function TicketUpdateForm({
   departments: DepartmentRecord[];
   assignees: { id: string; name: string }[];
 }) {
-  const [state, formAction] = useActionState(updateTicketAction, initialState);
+  const [state, formAction, pending] = useActionState(updateTicketAction, initialState);
+
+  // React resets a form after its action runs, even when the action returns an error.
+  // Submitting through a transition keeps what the admin typed if the save is refused.
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const formData = new FormData(event.currentTarget);
+    startTransition(() => formAction(formData));
+  }
 
   return (
-    <form action={formAction} className="space-y-5">
+    <form action={formAction} onSubmit={handleSubmit} className="space-y-5">
       {state.error ? (
         <div role="alert" className="st-danger rounded-[var(--radius-control)] border px-4 py-3 text-sm flex items-start gap-2">
           <AlertTriangle size={15} className="mt-0.5 shrink-0" />
@@ -44,6 +59,7 @@ export function TicketUpdateForm({
       <fieldset className="space-y-5">
         {workspaceSlug ? <input type="hidden" name="workspaceSlug" value={workspaceSlug} /> : null}
         <input type="hidden" name="ticketId" value={ticketId} />
+        <input type="hidden" name="expectedUpdatedAt" value={updatedAt} />
         <h3 className="section-title mb-2 flex items-center gap-2">
           <MessageSquare size={18} className="text-muted" /> Update ticket
         </h3>
@@ -99,9 +115,9 @@ export function TicketUpdateForm({
         </div>
 
         <div className="flex justify-end">
-          <button className="btn btn--primary btn--sm">
+          <SubmitButton pending={pending} pendingText="Saving..." className="btn--sm w-auto">
             Save update
-          </button>
+          </SubmitButton>
         </div>
       </fieldset>
     </form>

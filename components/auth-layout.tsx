@@ -88,16 +88,6 @@ function AuthAside() {
             Matched &ldquo;ac, leak, water&rdquo; and routed to Facilities. Urgency term &ldquo;leaking&rdquo; pushes this to high.
           </div>
 
-          <div className="stack" style={{ gap: 7, marginTop: 16 }}>
-            <div className="between">
-              <span className="muted" style={{ fontSize: 12 }}>Routing confidence</span>
-              <span style={{ fontSize: 12, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: "var(--done)" }}>91%</span>
-            </div>
-            <div className="bar-track">
-              <div className="bar-fill" style={{ width: "91%", background: "var(--done)" }} />
-            </div>
-          </div>
-
           <div className="divider" style={{ margin: "16px 0 0" }} />
           <div className="between" style={{ marginTop: 14 }}>
             <span className="chip">

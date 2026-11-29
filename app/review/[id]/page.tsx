@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, Building2, ChevronRight, Clock, FileText, Inbox, MapPin, Paperclip, Sparkles, Ticket, User, UserCheck } from "lucide-react";
+import { AlertTriangle, Building2, ChevronRight, Clock, FileText, Inbox, ListChecks, MapPin, Paperclip, Sparkles, Ticket, User, UserCheck } from "lucide-react";
 import { AttachmentFileName } from "@/components/attachment-file-name";
 import { CharLimitedTextarea } from "@/components/char-limited-textarea";
-import { ConfidenceMeter } from "@/components/confidence-meter";
-import { triageConfidenceInput } from "@/lib/confidence";
+import { DuplicateReviewForm } from "@/components/duplicate-review-form";
+import { RequestConversation } from "@/components/request-conversation";
 import { ReviewDecisionForm } from "@/components/review-decision-form";
 import { getUserProfile, requireWorkspaceAdminContext } from "@/lib/auth";
 import { formatDateTime, relativeTime, sentenceCase } from "@/lib/format";
+import { isOpenRequest } from "@/lib/schema";
 import { getRequestBundle, listDepartments } from "@/lib/store";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
 import { listTicketAssignees } from "@/lib/workspaces";
@@ -40,9 +41,10 @@ export async function ReviewDetailView({ params, workspaceSlug }: { params: Prom
     notFound();
   }
 
-  const { request, triage, similarTickets, attachments } = bundle;
+  const { request, triage, similarTickets, attachments, messages, ticket } = bundle;
   const approveFormId = `approve-${request.id}`;
-  const decided = request.status !== "needs-review";
+  const decided = !isOpenRequest(request.status);
+  const byRules = triage.source === "rules";
   const requester = request.requesterUserId ? await getUserProfile(request.requesterUserId) : undefined;
   const submittedBy = requester?.displayName || request.contactName || "Anonymous";
   const statusLabel = sentenceCase(request.status);
@@ -98,10 +100,11 @@ export async function ReviewDetailView({ params, workspaceSlug }: { params: Prom
                 </div>
               ) : null}
 
-              {request.status === "duplicate" && request.duplicateOfTicketId ? (
-                <div className="callout" style={{ marginTop: 16, fontSize: 13.5 }}>
-                  Duplicate · linked to {request.duplicateOfTicketId}
-                </div>
+              {ticket ? (
+                <Link href={href(`/tickets/${ticket.id}`)} className="callout between wrap" style={{ marginTop: 16, gap: 10, fontSize: 13.5 }}>
+                  <span>{request.status === "duplicate" ? "Duplicate of" : "Became"} <span className="mono">{ticket.id}</span></span>
+                  <ChevronRight size={16} className="faint" aria-hidden="true" />
+                </Link>
               ) : null}
             </div>
           </div>
@@ -121,6 +124,7 @@ export async function ReviewDetailView({ params, workspaceSlug }: { params: Prom
                       <div style={{ minWidth: 0 }}>
                         <span className="mono faint" style={{ fontSize: 11.5 }}>{ticket.id}</span>
                         <div style={{ fontWeight: 550, marginTop: 4, fontSize: 13.5 }}>{ticket.title}</div>
+                        <div className="faint" style={{ fontSize: 12, marginTop: 2 }}>{ticket.reason}</div>
                       </div>
                       <ChevronRight size={16} className="faint" />
                     </div>
@@ -133,18 +137,26 @@ export async function ReviewDetailView({ params, workspaceSlug }: { params: Prom
 
         {/* RIGHT: triage output + decision */}
         <div className="col-span-1 md:col-span-2">
-          <ReviewDecisionForm formId={approveFormId} decided={decided}>
+          {/* Keyed by the triage, so a refresh that brings in a raised priority resets the
+              fields with it instead of pairing the old priority with the new triage id. */}
+          <ReviewDecisionForm key={triage.id} formId={approveFormId} decided={decided}>
             {workspaceSlug ? <input type="hidden" name="workspaceSlug" value={workspaceSlug} /> : null}
             <input type="hidden" name="requestId" value={request.id} />
+            <input type="hidden" name="triageId" value={triage.id} />
 
             <div className="card">
               <div className="panel-head">
                 <div className="section-title cluster" style={{ gap: 8 }}>
-                  <Sparkles size={15} className="muted" aria-hidden="true" /> AI triage
+                  {byRules ? <ListChecks size={15} className="muted" aria-hidden="true" /> : <Sparkles size={15} className="muted" aria-hidden="true" />}
+                  {byRules ? "Keyword triage" : "AI triage"}
                 </div>
               </div>
               <div className="card-pad stack" style={{ gap: 16 }}>
-                <ConfidenceMeter {...triageConfidenceInput(triage)} />
+                {byRules ? (
+                  <div className="callout" style={{ fontSize: 13 }}>
+                    The AI was unavailable, so keyword rules wrote this draft. Check it carefully before you decide.
+                  </div>
+                ) : null}
 
                 <div className="field">
                   <label htmlFor="title" className="label">Suggested title</label>
@@ -191,7 +203,8 @@ export async function ReviewDetailView({ params, workspaceSlug }: { params: Prom
                 </div>
 
                 <div className="field">
-                  <label className="label">AI reasoning</label>
+                  {/* Not "AI reasoning": a safety rule can write this, even on an AI draft. */}
+                  <div className="label">Reasoning</div>
                   <div className="ai-reason">{triage.priorityReasoning}</div>
                 </div>
 
@@ -209,8 +222,18 @@ export async function ReviewDetailView({ params, workspaceSlug }: { params: Prom
                 <span className="badge" data-hue="neutral">{statusLabel}</span>
                 {request.reviewedAt ? <span className="muted" style={{ fontSize: 13 }}>{formatDateTime(request.reviewedAt)}</span> : null}
               </div>
+              {request.decisionNote ? (
+                <div style={{ marginTop: 14 }}>
+                  <div className="label">Note to requester</div>
+                  <p style={{ marginTop: 6, fontSize: 13.5, overflowWrap: "anywhere" }}>{request.decisionNote}</p>
+                </div>
+              ) : null}
             </div>
-          ) : null}
+          ) : (
+            <DuplicateReviewForm requestId={request.id} triageId={triage.id} suggestions={similarTickets} workspaceSlug={workspaceSlug} />
+          )}
+
+          <RequestConversation requestId={request.id} messages={messages} workspaceSlug={workspaceSlug} canAskForInfo={!decided} />
         </div>
       </div>
     </div>
