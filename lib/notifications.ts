@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseAdminClient } from "@/lib/supabase";
+import { scheduleNotificationEmails } from "@/lib/email";
 import { captureOperationalError } from "@/lib/monitoring";
 import type {
   NotificationType,
@@ -69,6 +70,9 @@ async function insertNotifications(client: SupabaseClient, inputs: NotificationI
   } catch (error) {
     captureOperationalError(error, { area: "notifications_insert" });
   }
+
+  // Separate from the insert, so a failed in-app notification can still reach someone.
+  scheduleNotificationEmails(client, inputs);
 }
 
 // Resolve the user IDs of workspace members holding any of the given roles,

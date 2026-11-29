@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { ArrowLeft, ArrowRight, Building2, Ticket, UserCheck } from "lucide-react";
+import { TicketDue } from "@/components/ticket-due";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { formatDate, sentenceCase } from "@/lib/format";
 import { priorityHue } from "@/lib/hues";
@@ -76,6 +77,7 @@ async function TicketTable({
             : assignee === "unassigned" ? { noneOf: Object.keys(assigneeNames) }
             : { id: assignee === "me" ? userId : assignee },
           aging: age === "aging",
+          overdue: age === "overdue",
           term: search?.data,
           sort: (sort ?? "newest") as TicketSort,
           page: current.page,
@@ -133,6 +135,7 @@ async function TicketTable({
                           <UserCheck size={11} /> {assigneeNames[ticket.assigneeUserId]}
                         </span>
                       ) : null}
+                      {isAdmin ? <TicketDue ticket={ticket} /> : null}
                       <span className="faint" style={{ fontSize: 11.5 }}>
                         {ticket.location || "No location"} · updated {formatDate(ticket.updatedAt)}
                       </span>
@@ -202,8 +205,9 @@ export async function TicketListView({ searchParams, workspaceSlug }: { searchPa
     dept: oneOf(params.dept, ["all", ...departments.map((department) => department.id)], "all"),
     // Requesters only see their own tickets, so the assignee filter is admin-only.
     assignee: isAdmin ? oneOf(params.assignee, ["all", "me", "unassigned", ...Object.keys(assigneeNames)], "all") : "all",
-    sort: oneOf(params.sort, ticketSorts, "newest"),
-    age: oneOf(params.age, ["all", "aging"], "all"),
+    sort: oneOf(params.sort, isAdmin ? ticketSorts : ticketSorts.filter((sort) => sort !== "due"), "newest"),
+    // Due dates are for admins, so the filter and sort that reveal them are too.
+    age: oneOf(params.age, isAdmin ? ["all", "overdue", "aging"] : ["all", "aging"], "all"),
   };
   const deptOptions = departments.map((d) => ({ id: d.id, name: d.name }));
   const deptNames = Object.fromEntries(deptOptions.map((d) => [d.id, d.name]));

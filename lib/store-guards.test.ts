@@ -63,8 +63,9 @@ function from(table: string) {
       if (options?.head) head = true;
       return chain;
     },
-    order: (column: string, options?: { ascending?: boolean }) => {
-      trip.order = [...(trip.order ?? []), `${column}:${options?.ascending === false ? "desc" : "asc"}`];
+    order: (column: string, options?: { ascending?: boolean; nullsFirst?: boolean }) => {
+      const nulls = options?.nullsFirst === false ? ":nulls-last" : "";
+      trip.order = [...(trip.order ?? []), `${column}:${options?.ascending === false ? "desc" : "asc"}${nulls}`];
       return chain;
     },
     limit: (count: number) => {
@@ -76,7 +77,8 @@ function from(table: string) {
       return chain;
     },
     lt: (column: string, value: string) => {
-      tests.push((row) => String(row[column]) < value);
+      // As in SQL, a missing value is never less than anything.
+      tests.push((row) => row[column] != null && String(row[column]) < value);
       return chain;
     },
     range: (start: number, end: number) => {
@@ -296,7 +298,7 @@ describe("store query budgets", () => {
     expect(data.featuredReview?.request.id).toBe("REQ-1");
     // Active tickets, the last week's finished ones, and a count of the rest.
     expect(tripsTo("tickets").map((trip) => trip.columns)).toEqual([
-      "id, priority, department, assignee_user_id, created_at",
+      "id, priority, department, assignee_user_id, due_at",
       "id, resolved_at, closed_at",
       "id",
     ]);
@@ -372,16 +374,17 @@ describe("ticket list", () => {
   // A card that says 3 and opens a list of 5 is worse than no card.
   it("lists exactly the tickets each dashboard card counts", async () => {
     const recent = new Date().toISOString();
+    const soon = new Date(Date.now() + 60 * 60 * 1000).toISOString();
     const old = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
     tables.tickets = [
-      ticket("TRG-1", { priority: "critical", created_at: recent, assignee_user_id: admin.id }),
-      ticket("TRG-2", { priority: "high", created_at: old, status: "in-progress" }),
-      ticket("TRG-3", { priority: "low", created_at: old, status: "new", assignee_user_id: OTHER_REQUESTER_ID }),
+      ticket("TRG-1", { priority: "critical", created_at: recent, due_at: soon, assignee_user_id: admin.id }),
+      ticket("TRG-2", { priority: "high", created_at: old, due_at: old, status: "in-progress" }),
+      ticket("TRG-3", { priority: "low", created_at: old, due_at: old, status: "new", assignee_user_id: OTHER_REQUESTER_ID }),
       // Held by someone who can no longer be assigned tickets.
-      ticket("TRG-4", { priority: "medium", created_at: recent, assignee_user_id: FORMER_ADMIN_ID }),
+      ticket("TRG-4", { priority: "medium", created_at: recent, due_at: null, assignee_user_id: FORMER_ADMIN_ID }),
       // Finished, so no card counts it, whatever else matches.
-      ticket("TRG-5", { priority: "critical", created_at: old, status: "closed", assignee_user_id: admin.id }),
-      ticket("TRG-6", { priority: "high", created_at: old, status: "resolved" }),
+      ticket("TRG-5", { priority: "critical", created_at: old, due_at: old, status: "closed", assignee_user_id: admin.id }),
+      ticket("TRG-6", { priority: "high", created_at: old, due_at: old, status: "resolved" }),
     ];
     const assigneeIds = [admin.id, OTHER_REQUESTER_ID];
     const { getDashboardData, listTickets } = await import("./store");
@@ -389,14 +392,17 @@ describe("ticket list", () => {
     const { counts } = await getDashboardData(WORKSPACE_ID, { userId: admin.id, assigneeIds: Promise.resolve(assigneeIds) });
     const listed = async (filter: object) => (await listTickets({ ...base, status: "active", ...filter }, WORKSPACE_ID)).total;
 
-    expect(counts).toMatchObject({ openTickets: 4, urgent: 2, unassigned: 2, aging: 2, assignedToViewer: 1, resolved: 2 });
+    expect(counts).toMatchObject({ openTickets: 4, urgent: 2, unassigned: 2, overdue: 2, assignedToViewer: 1, resolved: 2 });
     expect({
       openTickets: await listed({}),
       urgent: await listed({ priority: "urgent" }),
       unassigned: await listed({ assignee: { noneOf: assigneeIds } }),
-      aging: await listed({ aging: true }),
+      overdue: await listed({ overdue: true }),
       assignedToViewer: await listed({ assignee: { id: admin.id } }),
-    }).toEqual({ openTickets: 4, urgent: 2, unassigned: 2, aging: 2, assignedToViewer: 1 });
+    }).toEqual({ openTickets: 4, urgent: 2, unassigned: 2, overdue: 2, assignedToViewer: 1 });
+    expect(await listed({ aging: true })).toBe(2);
+    // Finished tickets are never overdue, even when the list includes them.
+    expect((await listTickets({ ...base, overdue: true }, WORKSPACE_ID)).total).toBe(2);
   });
 
   it("treats every ticket as unassigned when nobody can be assigned", async () => {
@@ -432,6 +438,7 @@ describe("ticket list", () => {
     ["oldest", ["created_at:asc", "id:desc"]],
     ["updated", ["updated_at:desc", "id:desc"]],
     ["priority", ["priority_rank:desc", "created_at:asc", "id:desc"]],
+    ["due", ["due_at:asc:nulls-last", "id:desc"]],
   ] as const)("sorts by %s in the database", async (sort, order) => {
     const { listTickets } = await import("./store");
     await listTickets({ ...base, sort }, WORKSPACE_ID);
@@ -1018,6 +1025,39 @@ describe("request list", () => {
     const { items } = await listRequests({ page: 1 }, WORKSPACE_ID);
     expect(items.map((item) => item.ticket)).toEqual([{ id: "TRG-1", status: "open" }, { id: "TRG-9", status: "resolved" }, undefined]);
     expect(items.map((item) => Boolean(item.title))).toEqual([true, true, false]);
+  });
+});
+
+describe("due dates on tickets", () => {
+  it("sets one at approval from the priority the admin chose", async () => {
+    tables.requests = [request("REQ-1")];
+    tables.ai_triage_results = [triage("TRI-1", "REQ-1", { priority: "low" })];
+    const { approveRequest } = await import("./store");
+    await approveRequest({ requestId: "REQ-1", triageId: "TRI-1", title: "Projector", priority: "critical", department: "it", summary: "Check the projector." }, WORKSPACE_ID, admin);
+
+    const created = tripsTo("tickets", "insert")[0].payload as Row;
+    expect(new Date(String(created.due_at)).getTime() - new Date(String(created.created_at)).getTime()).toBe(4 * 60 * 60 * 1000);
+  });
+
+  it("writes it only when it changes, and keeps it out of the requester's activity", async () => {
+    tables.tickets = [ticket("TRG-1", { due_at: "2026-06-04T09:00:00+00:00" })];
+    const { updateTicket } = await import("./store");
+
+    await updateTicket({ ...ticketUpdate, status: "in-progress" }, WORKSPACE_ID, admin.name, admin.id);
+    expect(tripsTo("tickets", "update")[0].payload).not.toHaveProperty("due_at");
+
+    roundTrips.length = 0;
+    await updateTicket({ ...ticketUpdate, priority: "low" }, WORKSPACE_ID, admin.name, admin.id);
+    expect((tripsTo("tickets", "update")[0].payload as Row).due_at).toBe("2026-06-08T09:00:00.000Z");
+    expect(JSON.stringify(tripsTo("ticket_activity", "insert"))).not.toMatch(/due/i);
+  });
+
+  it("shows them, and offers their filter and sort, to admins only", () => {
+    const list = readFileSync(new URL("../app/tickets/page.tsx", import.meta.url), "utf8");
+    const detail = readFileSync(new URL("../app/tickets/[id]/page.tsx", import.meta.url), "utf8");
+    for (const page of [list, detail]) expect(page).toContain("{isAdmin ? <TicketDue ticket={ticket} /> : null}");
+    expect(list).toContain('isAdmin ? ["all", "overdue", "aging"] : ["all", "aging"]');
+    expect(list).toContain('isAdmin ? ticketSorts : ticketSorts.filter((sort) => sort !== "due")');
   });
 });
 

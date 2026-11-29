@@ -77,7 +77,7 @@ export function TicketsTableShell({
   children,
 }: {
   current: TicketRouteState;
-  // Left out for requesters, who cannot filter by assignee.
+  // Left out for requesters, who cannot filter by assignee or see due dates.
   assignees?: { id: string; name: string }[];
   departments: { id: string; name: string }[];
   workspaceSlug?: string;
@@ -213,11 +213,12 @@ export function TicketsTableShell({
         ) : null}
         <select
           className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
-          aria-label="Filter by age"
+          aria-label="Filter by age or due date"
           value={age}
           onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { age: event.target.value, page: 1 }))}
         >
           <option value="all">Any age</option>
+          {assignees ? <option value="overdue">Overdue</option> : null}
           <option value="aging">Over {AGING_TICKET_DAYS} days old</option>
         </select>
         <select
@@ -230,6 +231,7 @@ export function TicketsTableShell({
           <option value="oldest">Oldest first</option>
           <option value="updated">Recently updated</option>
           <option value="priority">Most urgent first</option>
+          {assignees ? <option value="due">Due soonest</option> : null}
         </select>
       </div>
 

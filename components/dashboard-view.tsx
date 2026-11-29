@@ -4,9 +4,9 @@ import {
   AlertTriangle,
   ArrowRight,
   Building2,
+  CalendarClock,
   CheckCircle2,
   ChevronRight,
-  History,
   Inbox,
   Plus,
   Ticket,
@@ -18,7 +18,6 @@ import { requireWorkspaceAdminContext } from "@/lib/auth";
 import { sentenceCase } from "@/lib/format";
 import { priorityHue, type Hue } from "@/lib/hues";
 import { getDashboardData, listDepartments } from "@/lib/store";
-import { AGING_TICKET_DAYS } from "@/lib/schema";
 import { ticketListHref } from "@/lib/ticket-links";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
 import { listTicketAssignees } from "@/lib/workspaces";
@@ -172,7 +171,7 @@ export async function DashboardView({ workspaceSlug }: { workspaceSlug?: string 
     { label: "Open tickets", value: counts.openTickets, icon: Ticket, to: list({}), hue: "info" },
     { label: "High or critical", value: counts.urgent, icon: AlertTriangle, to: list({ priority: "urgent", sort: "priority" }), hue: "danger" },
     { label: "Unassigned", value: counts.unassigned, icon: UserX, to: list({ assignee: "unassigned", sort: "priority" }), hue: "warn" },
-    { label: `Over ${AGING_TICKET_DAYS} days old`, value: counts.aging, icon: History, to: list({ age: "aging", sort: "oldest" }), hue: "neutral" },
+    { label: "Overdue", value: counts.overdue, icon: CalendarClock, to: list({ age: "overdue", sort: "due" }), hue: "danger" },
     { label: "Assigned to me", value: counts.assignedToViewer, icon: UserCheck, to: list({ assignee: "me", sort: "priority" }), hue: "active" },
   ] as const satisfies readonly { label?: string; title?: string; hue: Hue; [key: string]: unknown }[];
 

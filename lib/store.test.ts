@@ -240,6 +240,7 @@ describe("foreign-key covering indexes", () => {
     "create index if not exists ticket_activity_workspace_request_idx on ticket_activity (workspace_id, request_id);",
     "create index if not exists ticket_activity_workspace_ticket_idx on ticket_activity (workspace_id, ticket_id);",
     "create index if not exists tickets_request_id_idx on tickets (request_id);",
+    "create index if not exists tickets_workspace_due_at_idx on tickets (workspace_id, due_at);",
     "create index if not exists tickets_workspace_priority_rank_idx on tickets (workspace_id, priority_rank desc, created_at);",
     "create index if not exists tickets_workspace_department_idx on tickets (workspace_id, department);",
     "create index if not exists workspace_invites_created_by_idx on workspace_invites (created_by);",

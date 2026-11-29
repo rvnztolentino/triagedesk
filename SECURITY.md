@@ -47,13 +47,15 @@ These are deliberate and documented, not undiscovered bugs. Please do not report
 
 **The AI safety floor is keyword-based.** Hazard language raises priority to at least `high` on both the model and rules paths, and when a requester's reply mentions a hazard before a decision. After a decision, the reply alerts the workspace's other admins and the ticket's priority does not change. Because it matches keywords, unusual phrasing can slip past it and harmless phrasing can trip it. It is a floor, not a classifier, and it is not a safety guarantee.
 
+**Email limits are per workspace, not per deployment.** Each workspace can send up to 50 routine emails and 100 hazard alerts a day, counted per recipient. Resend's account quota is shared by every workspace, so busy or abusive workspaces can use it up. Emails beyond a limit are not sent. In-app notifications do not depend on these limits.
+
 ## Deploying Safely
 
 If you run your own instance:
 
 - Set `RATE_LIMIT_SALT` to a unique random value. Without it the app falls back to the service-role key, and in production it now refuses the published development salt outright.
 - Set `DEMO_SESSION_SECRET` only if you want the public demo. Leaving it blank disables the demo, which is the safe default.
-- Keep `CLERK_SECRET_KEY` and `SUPABASE_SERVICE_ROLE_KEY` server-only. Never prefix either with `NEXT_PUBLIC_`.
+- Keep `CLERK_SECRET_KEY` and `SUPABASE_SERVICE_ROLE_KEY` server-only. If you turn on email, keep `RESEND_API_KEY` server-only too, and use a sending-only key. Never prefix any of them with `NEXT_PUBLIC_`.
 - Keep the `request-attachments` storage bucket private.
 - Set `HEALTHCHECK_TOKEN` in production so `/api/health` does not disclose configuration state.
 - Rotate every key that has ever been pasted into a chat, screenshot, or issue.

@@ -82,6 +82,7 @@ Optional:
 - `NEXT_PUBLIC_SITE_URL`: the app's public URL. Defaults to `VERCEL_URL`, then `http://localhost:3000`.
 - `NEXT_PUBLIC_CONTACT_EMAIL`: the support email shown on the landing page. It ends up in the browser bundle, so it is public.
 - `SUPABASE_REQUEST_ATTACHMENTS_BUCKET`: the attachment bucket name. Defaults to `request-attachments`.
+- `RESEND_API_KEY` and `EMAIL_FROM`: turn on email notifications through Resend. `NEXT_PUBLIC_SITE_URL` must also be set, because the emails link to it.
 - `HEALTHCHECK_TOKEN`: unlocks detailed `/api/health` output in production.
 - `GROQ_MODEL`, `GROQ_MAX_COMPLETION_TOKENS`, `GROQ_REASONING_EFFORT`: tune the AI model. The defaults work.
 - `SENTRY_*` and `NEXT_PUBLIC_SENTRY_DSN`: error monitoring.
@@ -110,6 +111,8 @@ pnpm test
 - **Admins make the final call.** A new request waits for admin review. When Groq fails, the app falls back to keyword rules, labels the draft as keyword triage, and logs the fallback.
 - **Hazard language is never Low priority.** A keyword-based safety check raises the priority of any request that mentions a hazard, including in the requester's replies before a decision. After a decision, a reply that mentions a hazard alerts the workspace's other admins instead.
 - **The AI sees only the request text.** Groq receives the description, location, and urgency note, along with the workspace's department names and IDs. The app does not send it attachments, the contact name field, the requester's account details, replies, or other tickets. Anything typed into those three request fields is sent as written.
+- **Due dates:** admins see when each active ticket is due: Critical in 4 hours, High in 1 day, Medium in 3 days, and Low in 7 days, counting nights and weekends. Requesters do not see due dates.
+- **Email is optional:** when it is on, requesters get an email when a request is approved, rejected, or needs more information, and admins get one when a reply mentions a possible hazard. Resend receives each recipient's email address, fixed text, the request or ticket ID, and a link that includes the workspace's URL name. Emails never include names or messages, and demos never send any.
 - **Submitting a request:** only the description is required. Attachments can be JPG, PNG, WebP, PDF, DOCX, TXT, CSV, or JSON, with up to 3 files per request at 10 MiB each.
 - **Limits:** each user can have 3 workspaces. Each workspace allows 20 members, 5 active invites, and 10 custom departments. Submissions, uploads, and admin actions are rate-limited.
 - **Live demo:** demo workspaces expire after 4 hours. Demo visitors cannot upload files, invite members, or change account settings. The `demo-clinic` workspace is only the seed template for the live demo: nobody can join or open it.
@@ -120,6 +123,7 @@ pnpm test
 - Clerk for sign-in
 - Supabase for the database and file storage
 - Groq for AI triage
+- Resend for email (optional)
 - Zod for validation, Vitest for tests
 - Sentry for error monitoring (optional)
 

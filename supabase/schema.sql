@@ -220,6 +220,36 @@ alter table tickets add column if not exists assignee_user_id uuid references us
 alter table tickets add column if not exists priority_rank smallint
   generated always as (case priority when 'critical' then 4 when 'high' then 3 when 'medium' then 2 else 1 end) stored;
 
+-- When an active ticket should be resolved. The app sets it when a ticket is approved
+-- and adjusts it when the priority changes or the ticket is reopened.
+alter table tickets add column if not exists due_at timestamptz;
+
+-- Keep in step with DUE_HOURS in lib/due-dates.ts.
+create or replace function ticket_due_interval(target_priority text)
+returns interval
+language sql
+immutable
+set search_path = public
+as $$
+  select case target_priority
+    when 'critical' then interval '4 hours'
+    when 'high' then interval '24 hours'
+    when 'medium' then interval '72 hours'
+    else interval '168 hours'
+  end;
+$$;
+
+revoke all on function ticket_due_interval(text) from public, anon, authenticated;
+grant execute on function ticket_due_interval(text) to service_role;
+
+-- Active tickets from before due dates get a full window from now, so they are not all
+-- overdue at once. The Demo Clinic template is skipped: each demo sets its own.
+update tickets
+set due_at = now() + ticket_due_interval(priority)
+where due_at is null
+  and status in ('new', 'open', 'in-progress')
+  and workspace_id <> '00000000-0000-4000-8000-000000000001';
+
 -- Why a request was rejected. The requester can read it. Empty for any other status
 -- and for requests rejected before this column existed.
 alter table requests add column if not exists decision_note text not null default '';
@@ -365,6 +395,7 @@ create unique index if not exists tickets_workspace_id_id_idx on tickets (worksp
 create unique index if not exists tickets_workspace_request_unique_idx on tickets (workspace_id, request_id) where request_id is not null;
 create index if not exists tickets_workspace_status_created_at_idx on tickets (workspace_id, status, created_at desc);
 create index if not exists tickets_workspace_priority_rank_idx on tickets (workspace_id, priority_rank desc, created_at);
+create index if not exists tickets_workspace_due_at_idx on tickets (workspace_id, due_at);
 create index if not exists tickets_requester_created_at_idx on tickets (requester_user_id, created_at desc);
 create index if not exists ai_triage_results_workspace_request_created_at_idx on ai_triage_results (workspace_id, request_id, created_at desc);
 create index if not exists ticket_activity_ticket_created_at_idx on ticket_activity (ticket_id, created_at desc);
@@ -1292,7 +1323,7 @@ begin
     id, workspace_id, request_id, requester_user_id, title, description, location,
     contact_name, urgency_note, status, priority, department, category, triage_summary,
     priority_reasoning, resolution_notes, duplicate_of_ticket_id, created_at, updated_at,
-    resolved_at, closed_at
+    resolved_at, closed_at, due_at
   )
   select
     ticket_map ->> t.id,
@@ -1303,7 +1334,9 @@ begin
     t.priority, t.department, t.category, t.triage_summary, t.priority_reasoning,
     t.resolution_notes,
     ticket_map ->> t.duplicate_of_ticket_id,
-    t.created_at, t.updated_at, t.resolved_at, t.closed_at
+    t.created_at, t.updated_at, t.resolved_at, t.closed_at,
+    -- The template is months old, so its tickets are due from now, not from then.
+    case when t.status in ('new', 'open', 'in-progress') then now() + ticket_due_interval(t.priority) end
   from tickets t
   where t.workspace_id = template_id;
 

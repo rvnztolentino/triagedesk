@@ -222,14 +222,14 @@ export const finishedTicketStatuses = ["resolved", "closed"] as const;
 // "Urgent" in ticket filters and on the dashboard.
 export const urgentPriorities = ["high", "critical"] as const;
 
-// How long a ticket can be open before the dashboard points it out.
+// The cutoff for the "over 3 days old" ticket filter. It is not a target: see DUE_HOURS.
 export const AGING_TICKET_DAYS = 3;
 
 export function agingTicketCutoff(now = Date.now()) {
   return new Date(now - AGING_TICKET_DAYS * 24 * 60 * 60 * 1000).toISOString();
 }
 
-export const ticketSorts = ["newest", "oldest", "updated", "priority"] as const;
+export const ticketSorts = ["newest", "oldest", "updated", "priority", "due"] as const;
 export type TicketSort = (typeof ticketSorts)[number];
 
 // Every filter on the ticket list. The dashboard's cards link to these, so a count there
@@ -243,6 +243,8 @@ export interface TicketListFilter {
   // unassigned tickets: one held by anyone else counts as unassigned.
   assignee?: { id: string } | { noneOf: string[] };
   aging?: boolean;
+  // Past its due date and still active.
+  overdue?: boolean;
   term?: string;
   sort: TicketSort;
   page: number;
@@ -311,7 +313,7 @@ export interface RequestListItem {
 
 export type TicketListItem = Pick<
   TicketRecord,
-  "id" | "title" | "department" | "assigneeUserId" | "location" | "status" | "priority" | "updatedAt"
+  "id" | "title" | "department" | "assigneeUserId" | "location" | "status" | "priority" | "updatedAt" | "dueAt"
 >;
 
 // A request an admin closed as a duplicate of a ticket.
@@ -351,6 +353,8 @@ export interface TicketRecord {
   updatedAt: string;
   resolvedAt?: string;
   closedAt?: string;
+  // Missing on tickets finished before due dates existed. Only admins are shown it.
+  dueAt?: string;
 }
 
 export interface TicketActivityRecord {

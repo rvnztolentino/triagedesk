@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Activity, AlertTriangle, Building2, ChevronRight, Clock, FileText, MapPin, Paperclip, RefreshCw, Sparkles, User, UserCheck } from "lucide-react";
 import { AttachmentFileName } from "@/components/attachment-file-name";
 import { RequestConversation } from "@/components/request-conversation";
+import { TicketDue } from "@/components/ticket-due";
 import { TicketUpdateForm } from "@/components/ticket-update-form";
 import { getUserProfile, requireWorkspaceContext } from "@/lib/auth";
 import { formatDateTime, relativeTime, sentenceCase } from "@/lib/format";
@@ -58,6 +59,7 @@ export async function TicketDetailView({ params, workspaceSlug }: { params: Prom
               {sentenceCase(ticket.status)}
             </span>
             <span className="badge" data-hue={priorityHue(ticket.priority)}>{sentenceCase(ticket.priority)} priority</span>
+            {isAdmin ? <TicketDue ticket={ticket} /> : null}
           </div>
           <h1 className="page-title" style={{ marginTop: 10 }}>{ticket.title}</h1>
         </div>

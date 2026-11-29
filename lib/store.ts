@@ -39,6 +39,7 @@ import {
   urgentPriorities,
 } from "@/lib/schema";
 import { assertWorkspaceMutable, DEMO_WORKSPACE_ID, MAX_CUSTOM_WORKSPACE_DEPARTMENTS, requireAssignableWorkspaceMember } from "@/lib/workspaces";
+import { nextTicketDueAt, ticketDueAt } from "@/lib/due-dates";
 import { mentionsHazard } from "@/lib/triage";
 import { PublicError } from "@/lib/errors";
 import {
@@ -76,7 +77,7 @@ export interface DashboardData {
     urgent: number;
     unassigned: number;
     assignedToViewer: number;
-    aging: number;
+    overdue: number;
     resolved: number;
   };
   priorityDistribution: { priority: Priority; count: number }[];
@@ -514,6 +515,7 @@ function ticketToRow(ticket: TicketRecord) {
     updated_at: ticket.updatedAt,
     resolved_at: ticket.resolvedAt ?? null,
     closed_at: ticket.closedAt ?? null,
+    ...(ticket.dueAt ? { due_at: ticket.dueAt } : {}),
   };
 }
 
@@ -541,6 +543,7 @@ function ticketFromRow(row: SupabaseRow): TicketRecord {
     updatedAt: asString(row.updated_at),
     resolvedAt: row.resolved_at ? asString(row.resolved_at) : undefined,
     closedAt: row.closed_at ? asString(row.closed_at) : undefined,
+    dueAt: row.due_at ? asString(row.due_at) : undefined,
   };
 }
 
@@ -625,7 +628,7 @@ function emptyDashboardData(): DashboardData {
       urgent: 0,
       unassigned: 0,
       assignedToViewer: 0,
-      aging: 0,
+      overdue: 0,
       resolved: 0,
     },
     priorityDistribution: (["critical", "high", "medium", "low"] as Priority[]).map((priority) => ({ priority, count: 0 })),
@@ -1479,10 +1482,11 @@ export async function listTickets(filter: TicketListFilter, workspaceId: string)
   if (!client) return { items: [], total: 0, page: 1 };
 
   const agingBefore = agingTicketCutoff();
+  const overdueBefore = now();
   const readPage = (page: number) => {
     let query = client
       .from("tickets")
-      .select("id, title, department, assignee_user_id, location, status, priority, updated_at", { count: "exact" })
+      .select("id, title, department, assignee_user_id, location, status, priority, updated_at, due_at", { count: "exact" })
       .eq("workspace_id", workspaceId);
     if (filter.requesterUserId) query = query.eq("requester_user_id", filter.requesterUserId);
 
@@ -1496,6 +1500,7 @@ export async function listTickets(filter: TicketListFilter, workspaceId: string)
 
     if (filter.department) query = query.eq("department", filter.department);
     if (filter.aging) query = query.lt("created_at", agingBefore);
+    if (filter.overdue) query = query.in("status", [...activeTicketStatuses]).lt("due_at", overdueBefore);
 
     if (filter.assignee && "id" in filter.assignee) {
       query = query.eq("assignee_user_id", filter.assignee.id);
@@ -1509,6 +1514,7 @@ export async function listTickets(filter: TicketListFilter, workspaceId: string)
     }
 
     if (filter.sort === "priority") query = query.order("priority_rank", { ascending: false }).order("created_at", { ascending: true });
+    else if (filter.sort === "due") query = query.order("due_at", { ascending: true, nullsFirst: false });
     else if (filter.sort === "updated") query = query.order("updated_at", { ascending: false });
     else query = query.order("created_at", { ascending: filter.sort === "oldest" });
 
@@ -1531,6 +1537,7 @@ export async function listTickets(filter: TicketListFilter, workspaceId: string)
       status: asTicketStatus(row.status),
       priority: asPriority(row.priority),
       updatedAt: asString(row.updated_at),
+      dueAt: row.due_at ? asString(row.due_at) : undefined,
     })),
     total: result.count ?? rows.length,
     page,
@@ -1738,6 +1745,7 @@ export async function approveRequest(input: {
     resolutionNotes: "",
     createdAt: timestamp,
     updatedAt: timestamp,
+    dueAt: ticketDueAt(input.priority, timestamp),
   };
 
   // Only while the request is still undecided (or is the unfinished approval read
@@ -1931,6 +1939,8 @@ export async function updateTicket(input: {
   const changes: string[] = [];
   const statusChanged = ticket.status !== input.status;
   const { resolvedAt, closedAt } = ticketStatusTimestamps(input.status, ticket, timestamp);
+  // Left out of the activity feed, which the requester reads.
+  const dueAt = nextTicketDueAt(ticket, input, timestamp);
 
   if (statusChanged) {
     changes.push(`Status changed from ${ticket.status} to ${input.status}.`);
@@ -1969,6 +1979,7 @@ export async function updateTicket(input: {
       updated_at: timestamp,
       resolved_at: resolvedAt,
       closed_at: closedAt,
+      ...(dueAt !== ticket.dueAt ? { due_at: dueAt ?? null } : {}),
     })
     .eq("workspace_id", workspaceId)
     .eq("id", ticket.id)
@@ -2107,7 +2118,7 @@ export async function getDashboardData(
       (afterId) =>
         client
           .from("tickets")
-          .select("id, priority, department, assignee_user_id, created_at", { count: "exact" })
+          .select("id, priority, department, assignee_user_id, due_at", { count: "exact" })
           .eq("workspace_id", workspaceId)
           .in("status", [...activeTicketStatuses])
           .gt("id", afterId)
@@ -2137,7 +2148,7 @@ export async function getDashboardData(
   requireNoError(newRequestsResult.error, "Count new requests");
 
   const assignable = new Set(assigneeIds);
-  const agingBefore = new Date(agingTicketCutoff()).getTime();
+  const overdueBefore = Date.now();
   const countActive = (matches: (row: SupabaseRow) => boolean) => active.filter(matches).length;
 
   return {
@@ -2148,7 +2159,7 @@ export async function getDashboardData(
       // Someone who can no longer be assigned tickets does not count as an assignee.
       unassigned: countActive((row) => !assignable.has(asString(row.assignee_user_id))),
       assignedToViewer: countActive((row) => Boolean(viewer.userId) && row.assignee_user_id === viewer.userId),
-      aging: countActive((row) => new Date(asString(row.created_at)).getTime() < agingBefore),
+      overdue: countActive((row) => Boolean(row.due_at) && new Date(asString(row.due_at)).getTime() < overdueBefore),
       resolved: finishedResult.count ?? 0,
     },
     priorityDistribution: (["critical", "high", "medium", "low"] as Priority[]).map((priority) => ({

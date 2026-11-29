@@ -2,6 +2,7 @@ import { Lock, SunMoon, Trash2 } from "lucide-react";
 import { deleteWorkspaceDepartmentAction } from "@/app/actions";
 import { AddDepartmentPopover } from "@/components/add-department-popover";
 import { requireWorkspaceContext } from "@/lib/auth";
+import { isEmailConfigured } from "@/lib/email";
 import { listDepartments } from "@/lib/store";
 import { getRuntimeSetupStatus } from "@/lib/supabase";
 import { defaultDepartmentIds } from "@/lib/schema";
@@ -44,11 +45,14 @@ export async function SettingsPageView({ searchParams, workspaceSlug }: { search
   const departments = await listDepartments(workspace.id);
   const customDepartmentCount = departments.filter((d) => !(defaultDepartmentIds as readonly string[]).includes(d.id)).length;
   const departmentsAtLimit = customDepartmentCount >= MAX_CUSTOM_WORKSPACE_DEPARTMENTS;
+  const emailOn = isEmailConfigured();
   const allUp = setup.supabaseConfigured && setup.groqConfigured;
   const healthRows = [
     { label: "Database", hue: setup.supabaseConfigured ? "done" : "warn", value: setup.supabaseConfigured ? "Configured" : "Missing setup" },
     { label: "AI triage", hue: setup.groqConfigured ? "done" : "warn", value: setup.groqConfigured ? "Configured" : "Missing setup" },
     { label: "Attachment bucket", hue: "done", value: setup.storageBucket },
+    // Optional, so being off is not a problem to fix.
+    { label: "Email notifications", hue: emailOn ? "done" : "neutral", value: emailOn ? "On" : "Off" },
   ] as const;
   const policies = [
     { label: "Workspace entry", value: "Invite only" },
