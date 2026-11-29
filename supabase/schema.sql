@@ -494,25 +494,10 @@ begin
   end if;
 end $$;
 
--- Supabase no longer exposes new public tables to PostgREST/GraphQL by default.
--- Keep these grants in sync when adding app tables above.
+-- Only the server uses the database, through service_role, so that is the only role
+-- granted anything. The end of this file removes access from the browser roles.
+-- Keep this list in sync when adding app tables above.
 grant usage on schema public to service_role;
-
-grant select on table user_profiles to authenticated;
-
-grant select, insert, update, delete on table departments to authenticated;
-grant select, insert, update, delete on table workspaces to authenticated;
-grant select, insert, update, delete on table workspace_members to authenticated;
-grant select, insert, update, delete on table workspace_invites to authenticated;
-grant select, insert, update, delete on table requests to authenticated;
-grant select, insert, update, delete on table ai_triage_results to authenticated;
-grant select, insert, update, delete on table tickets to authenticated;
-grant select, insert, delete on table ticket_activity to authenticated;
-grant select, insert, update, delete on table ticket_notes to authenticated;
-grant select, insert, delete on table request_attachments to authenticated;
-grant select on table request_messages to authenticated;
-grant select, insert, update, delete on table workspace_metadata to authenticated;
-grant select, update, delete on table notifications to authenticated;
 
 grant select, insert, update, delete on table
   user_profiles,
@@ -1584,3 +1569,18 @@ set public = false,
       'application/json'
     ]
 where id = 'request-images';
+
+-- Keep this section last, so it covers everything created above.
+--
+-- The app never connects as anon or authenticated, the roles behind Supabase's public
+-- API. Some projects grant them full access to every table by default, which leaves RLS
+-- as the only protection, and RLS does not cover TRUNCATE. This removes that access from
+-- existing tables and sequences, and from ones this role creates later.
+revoke all privileges on all tables in schema public from anon, authenticated;
+revoke all privileges on all sequences in schema public from anon, authenticated;
+
+alter default privileges in schema public revoke all privileges on tables from anon, authenticated;
+alter default privileges in schema public revoke all privileges on sequences from anon, authenticated;
+-- Postgres also lets every role run a new function, and a default set for one schema
+-- cannot change that. Each function still needs its own revoke from public.
+alter default privileges in schema public revoke all privileges on functions from anon, authenticated;

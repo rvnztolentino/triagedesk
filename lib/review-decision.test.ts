@@ -160,7 +160,6 @@ describe("message security", () => {
     expect(body).toContain("for update;");
     expect(body).toContain("security invoker");
     expect(body).toContain("from public, anon, authenticated;");
-    expect(schemaSql).toContain("grant select on table request_messages to authenticated;");
     expect(schemaSql).not.toContain("create policy request_messages_insert");
   });
 

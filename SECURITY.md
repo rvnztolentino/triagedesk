@@ -41,7 +41,7 @@ Out of scope:
 
 These are deliberate and documented, not undiscovered bugs. Please do not report them as vulnerabilities. Anyone deploying TriageDesk should read them first.
 
-**Authorization lives in application code, not in the database.** Row-level security is enabled on every table, but the policies target `auth.uid()`, which no longer resolves after the migration to Clerk. Every query runs through the service-role client, which bypasses RLS entirely. The guards in `lib/auth.ts` and `lib/workspaces.ts` are the only authorization boundary, so a route that forgets one has no database backstop. Direct REST access is still closed: the anon key is not used, and RLS with non-resolving policies denies by default.
+**Authorization lives in application code, not in the database.** Row-level security is enabled on every table, but the policies target `auth.uid()`, which no longer resolves after the migration to Clerk. Every query runs through the service-role client, which bypasses RLS entirely. The guards in `lib/auth.ts` and `lib/workspaces.ts` are the only authorization boundary, so a route that forgets one has no database backstop. Direct REST access is closed in two ways. `supabase/schema.sql` removes all table and sequence access from the `anon` and `authenticated` roles, and also stops new ones created by the same database role from getting it. RLS with non-resolving policies also denies by default. The anon key is not used.
 
 **Account enumeration on the auth forms is intentional.** Sign-in and sign-up error copy discloses whether an email is already registered. This is a usability trade, made knowingly.
 

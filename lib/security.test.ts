@@ -57,3 +57,41 @@ describe("security hardening", () => {
     expect(verifyHealthcheckToken(null)).toBe(false);
   });
 });
+
+// The app only connects as service_role. Supabase can give the roles behind its public
+// API full access to every table, and RLS does not stop them from using TRUNCATE.
+describe("browser database roles", () => {
+  const sql = schemaSql.replace(/--.*$/gm, "");
+
+  it("are never granted anything", () => {
+    for (const [statement] of sql.matchAll(/^\s*(?:grant|alter default privileges[^;]*\bgrant)\b[^;]*;/gim)) {
+      expect(statement).not.toMatch(/\bto\b[^;]*\b(?:anon|authenticated|public)\b/i);
+    }
+  });
+
+  it("lose access to every table and sequence, including ones created later", () => {
+    for (const statement of [
+      "revoke all privileges on all tables in schema public from anon, authenticated;",
+      "revoke all privileges on all sequences in schema public from anon, authenticated;",
+      "alter default privileges in schema public revoke all privileges on tables from anon, authenticated;",
+      "alter default privileges in schema public revoke all privileges on sequences from anon, authenticated;",
+      "alter default privileges in schema public revoke all privileges on functions from anon, authenticated;",
+    ]) {
+      expect(sql).toContain(statement);
+    }
+  });
+
+  it("are removed after everything is created, so nothing is missed", () => {
+    const afterCleanup = sql.slice(sql.indexOf("revoke all privileges on all tables"));
+    expect(afterCleanup).not.toMatch(/\bcreate\b/i);
+  });
+
+  // Postgres lets every role run a new function until it is revoked.
+  it("cannot run any function", () => {
+    const names = [...new Set([...sql.matchAll(/create or replace function (\w+)\s*\(/gi)].map((match) => match[1]))];
+    expect(names.length).toBeGreaterThan(10);
+    for (const name of names) {
+      expect(sql, name).toMatch(new RegExp(`revoke all on function ${name}\\([^)]*\\) from public, anon, authenticated;`));
+    }
+  });
+});
