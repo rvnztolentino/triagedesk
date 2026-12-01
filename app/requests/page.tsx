@@ -1,12 +1,13 @@
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, ClipboardList, MapPin, Search, Ticket } from "lucide-react";
+import { ArrowLeft, ArrowRight, ClipboardList, MapPin, Ticket } from "lucide-react";
 import { requireWorkspaceContext } from "@/lib/auth";
 import { formatDate, sentenceCase } from "@/lib/format";
-import { globalSearchQuerySchema, requestStatuses, requestStatusSchema, type RequestListItem } from "@/lib/schema";
+import { globalSearchQuerySchema, requestStatusSchema, type RequestListItem } from "@/lib/schema";
 import { firstValue, pageNumber, type SearchParam } from "@/lib/search-params";
 import { listRequests, REQUESTS_PER_PAGE } from "@/lib/store";
 import { getRuntimeSetupStatus } from "@/lib/supabase";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
+import { RequestsTableShell } from "./requests-table-shell";
 
 export const dynamic = "force-dynamic";
 
@@ -94,61 +95,44 @@ export async function RequestListView({ searchParams, workspaceSlug }: { searchP
         </p>
       </div>
 
-      {/* A plain GET form: it needs no client code and resets to page 1 on its own.
-          The key refreshes the fields when the URL changes without a full reload. */}
-      <form key={`${status ?? ""}:${query}`} method="get" action={href("/requests")} role="search" className="cluster wrap" style={{ gap: 10 }}>
-        <div className="relative w-full sm:w-[260px]">
-          <label htmlFor="request-search" className="sr-only">Search requests</label>
-          <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
-          <input id="request-search" name="q" type="search" maxLength={200} defaultValue={query} placeholder="Search requests…" className="input" style={{ paddingLeft: 30 }} />
-        </div>
-        <label htmlFor="request-status" className="sr-only">Filter by status</label>
-        <select id="request-status" name="status" defaultValue={status ?? ""} className="select min-w-0 flex-1 sm:w-auto sm:flex-none">
-          <option value="">All statuses</option>
-          {requestStatuses.map((value) => (
-            <option key={value} value={value}>{sentenceCase(value)}</option>
-          ))}
-        </select>
-        <button type="submit" className="btn btn--sm">Apply</button>
-        {hasFilters ? <Link href={href("/requests")} className="btn btn--ghost btn--sm">Clear</Link> : null}
-      </form>
+      <RequestsTableShell query={query} status={status ?? ""}>
+        {items.length === 0 ? (
+          <div className="card">
+            <div className="empty">
+              <div className="empty-glyph"><ClipboardList size={22} aria-hidden="true" /></div>
+              <div style={{ fontWeight: 600, color: "var(--fg)" }}>{emptyTitle}</div>
+              <div style={{ maxWidth: "40ch", fontSize: 13.5 }}>{emptyText}</div>
+            </div>
+          </div>
+        ) : (
+          <div className="card">
+            <div className="list">
+              {items.map((item) =>
+                // A request with no triage result has no page to open.
+                item.title === undefined ? (
+                  <div key={item.id} style={{ padding: "14px 18px" }}><RequestRow item={item} isAdmin={isAdmin} /></div>
+                ) : (
+                  <Link key={item.id} href={href(isAdmin ? `/review/${item.id}` : `/requests/${item.id}`)} className="row-link">
+                    <RequestRow item={item} isAdmin={isAdmin} />
+                  </Link>
+                )
+              )}
+            </div>
+          </div>
+        )}
 
-      {items.length === 0 ? (
-        <div className="card">
-          <div className="empty">
-            <div className="empty-glyph"><ClipboardList size={22} aria-hidden="true" /></div>
-            <div style={{ fontWeight: 600, color: "var(--fg)" }}>{emptyTitle}</div>
-            <div style={{ maxWidth: "40ch", fontSize: 13.5 }}>{emptyText}</div>
-          </div>
-        </div>
-      ) : (
-        <div className="card">
-          <div className="list">
-            {items.map((item) =>
-              // A request with no triage result has no page to open.
-              item.title === undefined ? (
-                <div key={item.id} style={{ padding: "14px 18px" }}><RequestRow item={item} isAdmin={isAdmin} /></div>
-              ) : (
-                <Link key={item.id} href={href(isAdmin ? `/review/${item.id}` : `/requests/${item.id}`)} className="row-link">
-                  <RequestRow item={item} isAdmin={isAdmin} />
-                </Link>
-              )
-            )}
-          </div>
-        </div>
-      )}
-
-      {totalPages > 1 ? (
-        <nav className="between wrap" style={{ gap: 12 }} aria-label="Request pages">
-          <span className="faint tabular-nums" style={{ fontSize: 12.5 }}>
-            Page {page} of {totalPages} · {total} requests
-          </span>
-          <div className="cluster" style={{ gap: 8 }}>
-            {page > 1 ? <Link href={pageHref(page - 1)} className="btn btn--sm"><ArrowLeft size={14} /> Prev</Link> : null}
-            {page < totalPages ? <Link href={pageHref(page + 1)} className="btn btn--sm">Next <ArrowRight size={14} /></Link> : null}
-          </div>
-        </nav>
-      ) : null}
+        {totalPages > 1 ? (
+          <nav className="between wrap" style={{ gap: 12 }} aria-label="Request pages">
+            <span className="faint tabular-nums" style={{ fontSize: 12.5 }}>
+              Page {page} of {totalPages} · {total} requests
+            </span>
+            <div className="cluster" style={{ gap: 8 }}>
+              {page > 1 ? <Link href={pageHref(page - 1)} className="btn btn--sm"><ArrowLeft size={14} /> Prev</Link> : null}
+              {page < totalPages ? <Link href={pageHref(page + 1)} className="btn btn--sm">Next <ArrowRight size={14} /></Link> : null}
+            </div>
+          </nav>
+        ) : null}
+      </RequestsTableShell>
     </div>
   );
 }

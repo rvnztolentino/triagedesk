@@ -1,17 +1,17 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { X } from "lucide-react";
 import React from "react";
-import { TicketSearch } from "./ticket-search";
+import { ListSearch } from "@/components/list-search";
 import { cn } from "@/lib/utils";
 import { sentenceCase } from "@/lib/format";
 import { AGING_TICKET_DAYS, priorities, ticketStatuses } from "@/lib/schema";
 import { ticketsHref, type TicketRouteState } from "@/lib/ticket-links";
 
-function isModifiedClick(event: React.MouseEvent<HTMLAnchorElement>) {
-  return event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.button !== 0;
-}
+// The menus share the row evenly, so a long department or assignee name cannot push
+// one onto a row of its own.
+const FILTER_SELECT = "select min-w-0 flex-1 basis-[140px] text-ellipsis sm:min-w-[130px] sm:basis-0";
 
 function matchesCurrentLocation(href: string) {
   const nextUrl = new URL(href, window.location.origin);
@@ -86,7 +86,6 @@ export function TicketsTableShell({
   const router = useRouter();
   const [tableLoading, setTableLoading] = React.useState(false);
   const { filter, q: query, priority, dept, assignee, sort = "newest", age = "all" } = current;
-  const [optimisticFilter, setOptimisticFilter] = React.useState(filter);
 
   // Clear the skeleton the moment new route state arrives from the server. Done
   // during render (not in an effect) so it happens in one pass.
@@ -95,32 +94,22 @@ export function TicketsTableShell({
   if (routeKey !== seenRouteKey) {
     setSeenRouteKey(routeKey);
     setTableLoading(false);
-    setOptimisticFilter(filter);
   }
 
   React.useEffect(() => {
     if (!tableLoading) return;
-    const timeout = window.setTimeout(() => {
-      setTableLoading(false);
-      setOptimisticFilter(filter);
-    }, 10000);
+    const timeout = window.setTimeout(() => setTableLoading(false), 10000);
     return () => window.clearTimeout(timeout);
-  }, [filter, tableLoading]);
+  }, [tableLoading]);
 
   function isCurrentHref(href: string) {
     return matchesCurrentLocation(href) || matchesCurrentRouteState(href, current);
   }
 
-  function handleNavigate(event: React.MouseEvent<HTMLAnchorElement>, href: string, nextFilter: string) {
-    if (event.defaultPrevented || isModifiedClick(event) || event.currentTarget.target === "_blank" || isCurrentHref(href)) return;
-    setOptimisticFilter(nextFilter);
-    setTableLoading(true);
-  }
-
-  const handleSearchNavigate = React.useCallback((href: string) => {
-    if (matchesCurrentLocation(href)) return;
-    setTableLoading(true);
-  }, []);
+  const handleSearch = React.useCallback((href: string) => {
+    if (!matchesCurrentLocation(href)) setTableLoading(true);
+    router.replace(href, { scroll: false });
+  }, [router]);
 
   function handleSelectNavigate(href: string) {
     if (isCurrentHref(href)) return;
@@ -130,36 +119,10 @@ export function TicketsTableShell({
 
   return (
     <div aria-busy={tableLoading ? true : undefined}>
-      <div className="filter-bar" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-        <div className="seg-filter">
-          {[
-            ["all", "All"],
-            ["active", "Active"],
-            ["resolved", "Resolved"],
-          ].map(([value, label]) => {
-            const href = ticketsHref(workspaceSlug, current, { filter: value, page: 1 });
-            return (
-              <Link
-                key={value}
-                href={href}
-                onClick={(event) => handleNavigate(event, href, value)}
-                className={optimisticFilter === value ? "on" : ""}
-              >
-                {label}
-              </Link>
-            );
-          })}
-        </div>
-
-        <TicketSearch query={query} onNavigate={handleSearchNavigate} />
-      </div>
-
-      {/* The menus get their own row, so they line up instead of wrapping around the
-          tabs and search. */}
-      <div className="filter-bar" style={{ gap: 10, marginBottom: 18 }}>
-        {/* Any status, including the groups in the tabs beside it. */}
+      <div className="filter-bar" role="search">
+        <ListSearch label="Search tickets" query={query} onSearch={handleSearch} />
         <select
-          className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
+          className={FILTER_SELECT}
           aria-label="Filter by status"
           value={filter}
           onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { filter: event.target.value, page: 1 }))}
@@ -172,7 +135,7 @@ export function TicketsTableShell({
           ))}
         </select>
         <select
-          className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
+          className={FILTER_SELECT}
           aria-label="Filter by priority"
           value={priority}
           onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { priority: event.target.value, page: 1 }))}
@@ -184,7 +147,7 @@ export function TicketsTableShell({
           ))}
         </select>
         <select
-          className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
+          className={FILTER_SELECT}
           aria-label="Filter by department"
           value={dept}
           onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { dept: event.target.value, page: 1 }))}
@@ -198,7 +161,7 @@ export function TicketsTableShell({
         </select>
         {assignees ? (
           <select
-            className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
+            className={FILTER_SELECT}
             aria-label="Filter by assignee"
             value={assignee}
             onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { assignee: event.target.value, page: 1 }))}
@@ -212,17 +175,7 @@ export function TicketsTableShell({
           </select>
         ) : null}
         <select
-          className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
-          aria-label="Filter by age or due date"
-          value={age}
-          onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { age: event.target.value, page: 1 }))}
-        >
-          <option value="all">Any age</option>
-          {assignees ? <option value="overdue">Overdue</option> : null}
-          <option value="aging">Over {AGING_TICKET_DAYS} days old</option>
-        </select>
-        <select
-          className="select min-w-0 flex-1 basis-[140px] sm:flex-none"
+          className={FILTER_SELECT}
           aria-label="Sort tickets"
           value={sort}
           onChange={(event) => handleSelectNavigate(ticketsHref(workspaceSlug, current, { sort: event.target.value, page: 1 }))}
@@ -233,6 +186,21 @@ export function TicketsTableShell({
           <option value="priority">Most urgent first</option>
           {assignees ? <option value="due">Due soonest</option> : null}
         </select>
+        {/* Set by links such as the dashboard's Overdue card. There is no menu for it, so
+            this shows that it is on and turns it off. */}
+        {age !== "all" ? (
+          <div className="basis-full">
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => handleSelectNavigate(ticketsHref(workspaceSlug, current, { age: "all", page: 1 }))}
+            >
+              {age === "overdue" ? "Overdue" : `Over ${AGING_TICKET_DAYS} days old`}
+              <X size={13} aria-hidden="true" />
+              <span className="sr-only">Remove filter</span>
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <div className={cn(tableLoading && "opacity-60")}>{tableLoading ? <TicketsTableSkeleton /> : children}</div>

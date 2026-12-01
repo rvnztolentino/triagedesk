@@ -109,17 +109,13 @@
   --header-h: 60px;
   --ring: 0 0 0 3px var(--accent-soft);
 
-  /* Controls (buttons, inputs, header pills) and the selected state of the
-     segmented filter. Dark keeps bordered tinted fills; light drops the border
-     and uses a flat gray fill. */
+  /* Controls (buttons, inputs, header pills). Dark keeps bordered tinted fills;
+     light drops the border and uses a flat gray fill. */
   --control-bg: var(--surface-2);
   --control-hover: var(--surface-hover);
   --control-border: var(--border);
   --control-border-hover: var(--border-strong);
   --control-shadow: none;
-  --selected-bg: var(--accent-soft);
-  --selected-fg: var(--accent-text);
-  --selected-shadow: none;
 }
 
 html[data-theme="light"] {
@@ -178,9 +174,6 @@ html[data-theme="light"] {
   --control-border: transparent;
   --control-border-hover: transparent;
   --control-shadow: none;
-  --selected-bg: var(--accent);
-  --selected-fg: var(--accent-fg);
-  --selected-shadow: none;
 }
 
 html {
@@ -747,33 +740,6 @@ select {
   .filter-bar .select {
     width: auto;
   }
-  .seg-filter {
-    display: inline-flex;
-    gap: 2px;
-    padding: 3px;
-    background: var(--surface-2);
-    border: 1px solid var(--control-border);
-    border-radius: var(--r-pill);
-  }
-  .seg-filter button,
-  .seg-filter a {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 5px 12px;
-    border-radius: var(--r-pill);
-    font-size: 12.5px;
-    color: var(--muted);
-    font-weight: 550;
-    background: transparent;
-    border: 0;
-    cursor: pointer;
-    transition: background 0.14s, color 0.14s;
-  }
-  .seg-filter button:hover,
-  .seg-filter a:hover { color: var(--fg); }
-  .seg-filter button.on,
-  .seg-filter a.on { background: var(--selected-bg); color: var(--selected-fg); box-shadow: var(--selected-shadow); }
 
   /* Sidebar links: each icon sits in a round chip. The current page fills
      its chip with the accent, so the active item reads from across the
