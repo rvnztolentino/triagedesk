@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { requestAttachmentBucket, requireSupabaseAdminClient } from "@/lib/supabase";
-import { PublicError } from "@/lib/errors";
+import { PublicError, WorkspaceAccessError } from "@/lib/errors";
 import {
   notifyMemberJoined,
   notifyMemberLeft,
@@ -716,7 +716,7 @@ export function workspaceInviteLink(workspaceSlug: string, code: string) {
 // isn't a member of that slug, so a missing row means "no access". Cached per
 // request so the layout and the page share one resolution for the same args.
 export const requireWorkspaceMembership = cache(async (workspaceSlug: string, userId: string): Promise<WorkspaceAccess> => {
-  if (workspaceSlug === DEMO_WORKSPACE_SLUG) throw new Error("Workspace access is required.");
+  if (workspaceSlug === DEMO_WORKSPACE_SLUG) throw new WorkspaceAccessError();
   const client = requireSupabaseAdminClient();
   const { data, error } = await client
     .from("workspace_members")
@@ -725,7 +725,7 @@ export const requireWorkspaceMembership = cache(async (workspaceSlug: string, us
     .eq("workspaces.slug", workspaceSlug)
     .maybeSingle();
   if (error) throw new Error(`Get workspace access failed: ${error.message}`);
-  if (!data) throw new Error("Workspace access is required.");
+  if (!data) throw new WorkspaceAccessError();
 
   const row = data as SupabaseRow;
   const workspaceRow =

@@ -292,16 +292,9 @@ export function AppLayout({
     }
   }
 
-  if (isStandalonePage) {
-    return (
-      <div className="bg-bg text-fg min-h-screen w-full" onClickCapture={handlePublicNavigate}>
-        <RouteProgress active={!!pendingPath} />
-        <div key={pathname} className="app-page-in">{children}</div>
-      </div>
-    );
-  }
-
-  if (!currentUser && pathname === "/") {
+  // Signed-out visitors never get the workspace shell. Every page inside it requires
+  // a user, so all they can reach here is the landing page, a 404, or an error.
+  if (isStandalonePage || !currentUser) {
     return (
       <div className="bg-bg text-fg min-h-screen w-full" onClickCapture={handlePublicNavigate}>
         <RouteProgress active={!!pendingPath} />

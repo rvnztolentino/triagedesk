@@ -1,11 +1,11 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import type { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { workspaceSlugSchema, type AppUser, type UserProfileRecord, type UserRole } from "@/lib/schema";
 import { getSupabaseAdminClient, getRuntimeSetupStatus, requireSupabaseAdminClient } from "@/lib/supabase";
-import { PublicError } from "@/lib/errors";
+import { PublicError, WorkspaceAccessError } from "@/lib/errors";
 import { assertCleanDisplayName, addMonths, nameChangeStatus, NAME_CHANGE_WINDOW_MONTHS } from "@/lib/display-name";
 import { scopedWorkspaceHref } from "@/lib/workspace-routing";
 import { getDemoUser, hasDemoSessionCookie } from "@/lib/demo";
@@ -520,10 +520,17 @@ export async function requireWorkspaceOwnerContext(workspaceSlug?: string) {
   return access;
 }
 
+// A missing workspace and one the user has not joined both answer with the same 404.
+// Anything else, such as a database failure, still reaches the error boundary.
 export async function requireWorkspaceUser(workspaceSlug: string) {
   const user = await requireUser();
-  const access = await requireWorkspaceMembership(workspaceSlug, user.id);
-  return { user, ...access };
+  try {
+    const access = await requireWorkspaceMembership(workspaceSlug, user.id);
+    return { user, ...access };
+  } catch (error) {
+    if (error instanceof WorkspaceAccessError) notFound();
+    throw error;
+  }
 }
 
 export async function requireWorkspaceAdmin(workspaceSlug: string) {

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, ArrowRight, Link2, LogOut, Trash2 } from "lucide-react";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { createWorkspaceInviteAction, deleteWorkspaceAction, deleteWorkspaceInviteAction, leaveWorkspaceAction, revokeWorkspaceInviteAction } from "@/app/actions";
 import { ConfirmSubmitButton } from "@/components/confirm-submit-button";
 import { CopyInviteButton, CopyInviteCode } from "@/components/copy-invite-button";
@@ -39,7 +39,8 @@ export default async function WorkspaceLandingPage({
   if (!workspace) notFound();
 
   const membership = await getWorkspaceMembership(workspace.id, user.id);
-  if (!membership) redirect("/onboarding");
+  // Same answer as a missing workspace, so a 404 never confirms that one exists.
+  if (!membership) notFound();
 
   const query = await searchParams;
   // A demo visitor owns this workspace, so the role checks below would happily show

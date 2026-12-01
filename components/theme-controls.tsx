@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 import { Moon, SunDim } from "lucide-react";
 
 const THEME_KEY = "triagedesk-theme";
@@ -95,6 +95,20 @@ function subscribeTheme(callback: () => void) {
 
 function useTheme() {
   return useSyncExternalStore(subscribeTheme, themeSnapshot, () => DEFAULT_THEME);
+}
+
+// Restores `data-theme` when React renders <html> in the browser. If a server render
+// is interrupted (a notFound() or an uncaught error), Next sends an empty document and
+// builds the page on the client, where the inline script in app/layout.tsx is inserted
+// but never runs. Reading the same snapshot as the toggle keeps the two in agreement,
+// and a layout effect applies it before the page paints.
+export function ThemeSync() {
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (!root.dataset.theme) root.dataset.theme = themeSnapshot();
+  }, []);
+
+  return null;
 }
 
 // A two-state monochrome switch: the thumb covers one slot and the icon in the

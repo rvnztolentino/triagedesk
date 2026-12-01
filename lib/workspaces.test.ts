@@ -75,7 +75,7 @@ describe("workspace foundation", () => {
     expect(workspacesSource).toContain("if (workspaceSlug === DEMO_WORKSPACE_SLUG) return undefined;");
     expect(workspacesSource).toContain("if (input.workspaceSlug === DEMO_WORKSPACE_SLUG) {");
     expect(workspacesSource).toContain('.neq("workspace_id", DEMO_WORKSPACE_ID)');
-    expect(workspacesSource).toContain('if (workspaceSlug === DEMO_WORKSPACE_SLUG) throw new Error("Workspace access is required.");');
+    expect(workspacesSource).toContain("if (workspaceSlug === DEMO_WORKSPACE_SLUG) throw new WorkspaceAccessError();");
     // The join form still shows the old code as its placeholder hint.
     expect(workspaceDashboardSource).toContain('placeholder="DEMO-CLINIC-2026"');
   });

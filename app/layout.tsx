@@ -3,6 +3,7 @@ import { Funnel_Display, Geist, Geist_Mono } from "next/font/google";
 import { ClerkProvider } from "@clerk/nextjs";
 import "./globals.css";
 import { AppLayout } from "@/components/app-layout";
+import { ThemeSync } from "@/components/theme-controls";
 import { getActiveWorkspaceAccess, getClerkFapiOrigin, getCurrentUser, getSiteUrl } from "@/lib/auth";
 import { formatDemoRemaining } from "@/lib/demo-ui";
 import { countUnreadNotifications, listNotifications } from "@/lib/notifications";
@@ -93,7 +94,8 @@ export const viewport: Viewport = {
 // Applies the mode before paint so there is no flash of the wrong theme. A
 // saved choice wins; otherwise the OS preference is used, and dark is the
 // fallback when neither is available. The accent is the mode's text color
-// (see globals.css).
+// (see globals.css). ThemeSync covers pages React builds in the browser, where
+// this script does not run.
 const themeScript = `
 (function () {
   var stored = null;
@@ -136,6 +138,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         </head>
         <body className="font-sans bg-bg text-fg min-h-screen antialiased" suppressHydrationWarning>
+          <ThemeSync />
           <AppLayout
             currentUser={currentUser}
             activeWorkspace={activeWorkspace ? {

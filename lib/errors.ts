@@ -17,3 +17,16 @@ export class PublicError extends Error {
     this.name = "PublicError";
   }
 }
+
+/**
+ * The workspace does not exist, or the caller is not a member of it. The two cases
+ * are deliberately indistinguishable so a response never confirms that a workspace
+ * exists. Kept separate from a plain Error so page guards can answer with a 404
+ * without hiding a database failure behind one.
+ */
+export class WorkspaceAccessError extends Error {
+  constructor() {
+    super("Workspace access is required.");
+    this.name = "WorkspaceAccessError";
+  }
+}
