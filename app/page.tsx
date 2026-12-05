@@ -305,7 +305,7 @@ function SignedOutLandingPage({ demoEnabled }: { demoEnabled: boolean }) {
                 </div>
 
                 <p className="mt-6 flex items-center gap-2 text-sm text-muted">
-                  <BadgeCheck className="h-4 w-4 shrink-0" style={{ color: "var(--done)" }} aria-hidden="true" />
+                  <BadgeCheck className="h-4 w-4 shrink-0" style={{ color: "var(--fg)" }} aria-hidden="true" />
                   No ticket is created without admin approval.
                 </p>
               </div>

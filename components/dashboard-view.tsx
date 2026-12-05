@@ -36,7 +36,7 @@ function setupRequirementLabel(value: string) {
 }
 
 // Smooth SVG area + line resolution-trend chart (pure, server-rendered). Drawn
-// in the "done" hue because it counts resolved tickets.
+// in the foreground color so the dashboard charts stay monochrome.
 function TrendChart({ points, labels }: { points: number[]; labels: string[] }) {
   const w = 320;
   const h = 92;
@@ -58,14 +58,14 @@ function TrendChart({ points, labels }: { points: number[]; labels: string[] }) 
       <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={h} preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <linearGradient id="dash-trend-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--done)" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="var(--done)" stopOpacity="0" />
+            <stop offset="0%" stopColor="var(--fg)" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="var(--fg)" stopOpacity="0" />
           </linearGradient>
         </defs>
         {area ? <path d={area} fill="url(#dash-trend-fill)" /> : null}
-        <path d={line} fill="none" stroke="var(--done)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <path d={line} fill="none" stroke="var(--fg)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         {xy.map(([x, y], i) => (
-          <circle key={i} cx={x} cy={y} r={i === xy.length - 1 ? 3.4 : 0} fill="var(--done)" />
+          <circle key={i} cx={x} cy={y} r={i === xy.length - 1 ? 3.4 : 0} fill="var(--fg)" />
         ))}
       </svg>
       <div className="between" style={{ marginTop: 6, gap: 2 }}>
@@ -108,14 +108,14 @@ function StackBar({ segments }: { segments: { value: number; hue: Hue; label: st
   );
 }
 
-// Department workload counts active tickets, which is open work: the info hue.
+// Department workload bars use the foreground color so the chart stays monochrome.
 function HBar({ label, value, max }: { label: string; value: number; max: number }) {
   const pct = max > 0 ? Math.round((value / max) * 100) : 0;
   return (
     <div className="dist-row">
       <span className="dist-label">{label}</span>
       <span className="bar-track">
-        <span className="bar-fill app-grow-x" style={{ width: `${pct}%`, background: "var(--info)" }} />
+        <span className="bar-fill app-grow-x" style={{ width: `${pct}%`, background: "var(--fg)" }} />
       </span>
       <span className="dist-count">{value}</span>
     </div>
@@ -165,21 +165,19 @@ export async function DashboardView({ workspaceSlug }: { workspaceSlug?: string 
   const activeDepartments = departmentWorkload.filter((item) => item.count > 0);
 
   const metrics = [
-    // Each hue matches the same meaning elsewhere: amber waits on someone,
-    // red is urgent, blue is open work, violet is in someone's hands.
-    { label: "Pending triage", value: counts.newRequests, icon: Inbox, to: href("/review"), hue: "warn" },
-    { label: "Open tickets", value: counts.openTickets, icon: Ticket, to: list({}), hue: "info" },
-    { label: "High or critical", value: counts.urgent, icon: AlertTriangle, to: list({ priority: "urgent", sort: "priority" }), hue: "danger" },
-    { label: "Unassigned", value: counts.unassigned, icon: UserX, to: list({ assignee: "unassigned", sort: "priority" }), hue: "warn" },
-    { label: "Overdue", value: counts.overdue, icon: CalendarClock, to: list({ age: "overdue", sort: "due" }), hue: "danger" },
-    { label: "Assigned to me", value: counts.assignedToViewer, icon: UserCheck, to: list({ assignee: "me", sort: "priority" }), hue: "active" },
-  ] as const satisfies readonly { label?: string; title?: string; hue: Hue; [key: string]: unknown }[];
+    { label: "Pending triage", value: counts.newRequests, icon: Inbox, to: href("/review") },
+    { label: "Open tickets", value: counts.openTickets, icon: Ticket, to: list({}) },
+    { label: "High or critical", value: counts.urgent, icon: AlertTriangle, to: list({ priority: "urgent", sort: "priority" }) },
+    { label: "Unassigned", value: counts.unassigned, icon: UserX, to: list({ assignee: "unassigned", sort: "priority" }) },
+    { label: "Overdue", value: counts.overdue, icon: CalendarClock, to: list({ age: "overdue", sort: "due" }) },
+    { label: "Assigned to me", value: counts.assignedToViewer, icon: UserCheck, to: list({ assignee: "me", sort: "priority" }) },
+  ];
 
   const workflow = [
-    { icon: Inbox, title: "Pending triage", desc: "Requests awaiting review", value: counts.newRequests, hue: "warn" },
-    { icon: Ticket, title: "Open tickets", desc: "Approved and in progress", value: counts.openTickets, hue: "info" },
-    { icon: CheckCircle2, title: "Resolved", desc: "Closed and done", value: counts.resolved, hue: "done" },
-  ] as const satisfies readonly { label?: string; title?: string; hue: Hue; [key: string]: unknown }[];
+    { icon: Inbox, title: "Pending triage", desc: "Requests awaiting review", value: counts.newRequests },
+    { icon: Ticket, title: "Open tickets", desc: "Approved and in progress", value: counts.openTickets },
+    { icon: CheckCircle2, title: "Resolved", desc: "Closed and done", value: counts.resolved },
+  ];
 
   return (
     <div className="mx-auto w-full max-w-[1280px] space-y-4">
@@ -218,8 +216,8 @@ export async function DashboardView({ workspaceSlug }: { workspaceSlug?: string 
               {/* Value first so every number sits on the same line across the
                   row, however the label wraps beneath it. */}
               <div className="metric-value">{m.value}</div>
-              <div className="metric-label cluster" style={{ gap: 7, alignItems: "flex-start" }} data-hue={m.hue}>
-                <Icon size={14} className="hue-text" style={{ marginTop: 2 }} aria-hidden="true" />
+              <div className="metric-label cluster" style={{ gap: 7, alignItems: "flex-start" }}>
+                <Icon size={14} style={{ marginTop: 2, color: "var(--fg)" }} aria-hidden="true" />
                 {m.label}
               </div>
             </Link>
@@ -237,7 +235,7 @@ export async function DashboardView({ workspaceSlug }: { workspaceSlug?: string 
             return (
               <div key={step.title} className="flow-step">
                 <div className="between">
-                  <span className="hue-chip" data-hue={step.hue} style={{ marginBottom: 12 }}>
+                  <span className="hue-chip" style={{ marginBottom: 12, color: "var(--fg)" }}>
                     <Icon size={14} aria-hidden="true" />
                   </span>
                   <span style={{ fontSize: 22, fontWeight: 700, fontVariantNumeric: "tabular-nums", letterSpacing: "-0.02em" }}>
