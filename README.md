@@ -1,11 +1,17 @@
-# TriageDesk
+<p align="center">
+  <picture><img src="public/icons/icon-192x192.png" alt="TriageDesk icon" width="96" height="96"></picture>
+</p>
 
-![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs)
-![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![CI](https://github.com/rvnztolentino/triagedesk/actions/workflows/ci.yml/badge.svg)](https://github.com/rvnztolentino/triagedesk/actions/workflows/ci.yml)
+<h1 align="center">TriageDesk</h1>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs" alt="Next.js">
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white" alt="React">
+  <img src="https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+  <a href="https://github.com/rvnztolentino/triagedesk/actions/workflows/ci.yml"><img src="https://github.com/rvnztolentino/triagedesk/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
 
 TriageDesk is an AI triage tool for operations requests in schools, clinics, offices, and facilities teams. Staff describe a problem, AI drafts a priority and department, and an admin reviews the draft before it becomes a tracked ticket.
 
@@ -107,15 +113,13 @@ pnpm test
 
 ## Important Notes
 
-- **Authorization lives in the app code.** Supabase is only a database here; Clerk handles sign-in. The app connects with the service-role key, which bypasses Row Level Security, so a missing permission check in `lib/auth.ts` or `lib/workspaces.ts` has no database backstop.
-- **Admins make the final call.** A new request waits for admin review. When Groq fails, the app falls back to keyword rules, labels the draft as keyword triage, and logs the fallback.
-- **Hazard language is never Low priority.** A keyword-based safety check raises the priority of any request that mentions a hazard, including in the requester's replies before a decision. After a decision, a reply that mentions a hazard alerts the workspace's other admins instead.
-- **The AI sees only the request text.** Groq receives the description, location, and urgency note, along with the workspace's department names and IDs. The app does not send it attachments, the contact name field, the requester's account details, replies, or other tickets. Anything typed into those three request fields is sent as written.
-- **Due dates:** admins see when each active ticket is due: Critical in 4 hours, High in 1 day, Medium in 3 days, and Low in 7 days, counting nights and weekends. Requesters do not see due dates.
-- **Email is optional:** when it is on, requesters get an email when a request is approved, rejected, or needs more information, and admins get one when a reply mentions a possible hazard. Resend receives each recipient's email address, fixed text, the request or ticket ID, and a link that includes the workspace's URL name. Emails never include names or messages, and demos never send any.
-- **Submitting a request:** only the description is required. Attachments can be JPG, PNG, WebP, PDF, DOCX, TXT, CSV, or JSON, with up to 3 files per request at 10 MiB each.
-- **Limits:** each user can have 3 workspaces. Each workspace allows 20 members, 5 active invites, and 10 custom departments. Submissions, uploads, and admin actions are rate-limited.
-- **Live demo:** demo workspaces expire after 4 hours. Demo visitors cannot upload files, invite members, or change account settings. The `demo-clinic` workspace is only the seed template for the live demo: nobody can join or open it.
+- **Authorization is in app code.** The app uses the Supabase service-role key, so Row Level Security is not a backstop.
+- **Admins approve every triage draft.** If Groq fails, keyword rules draft it instead.
+- **Hazard language is never Low priority.**
+- **The AI sees only** the description, location, urgency note, and department names. It never gets attachments, contact names, account details, replies, or other tickets.
+- **Email is optional.** Emails never include names or messages, and demos never send any.
+- **Limits:** 3 workspaces per user, 20 members per workspace, 3 attachments of 10 MiB per request.
+- **Demo workspaces** expire after 4 hours and cannot upload files or invite members.
 
 ## Tech Stack
 

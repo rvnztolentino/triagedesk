@@ -135,7 +135,7 @@ describe("honest triage labels", () => {
   });
 
   it("matches the README to what the AI is sent", () => {
-    expect(source("../README.md")).toContain("The app does not send it attachments, the contact name field, the requester's account details, replies, or other tickets.");
+    expect(source("../README.md")).toContain("It never gets attachments, contact names, account details, replies, or other tickets.");
     expect(source("../app/actions.ts")).toContain("await runTriage({ ...input, departments })");
   });
 
